@@ -11,6 +11,7 @@ from typing import Annotated, Any
 import typer
 
 from nvim_forge import __version__
+from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EXIT_ERROR,
     EXIT_OK,
@@ -179,10 +180,10 @@ def doctor_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Check required and optional tools without modifying user configuration."""
+    from nvim_forge.workflows.doctor import run_doctor
 
     def action() -> Result[Any]:
-        _not_implemented("doctor", "Phase 02")
-        return Result()
+        return run_doctor(AppConfig.from_environment(cwd=Path.cwd()))
 
     _run("doctor", as_json, action)
 
@@ -192,15 +193,37 @@ def bootstrap_command(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show missing tools and planned actions only.")
     ] = False,
+    execute: Annotated[
+        bool,
+        typer.Option(
+            "--execute",
+            help=(
+                "Install explicitly selected --tool into --target-dir after checksum verification."
+            ),
+        ),
+    ] = False,
+    tools: Annotated[
+        list[str] | None,
+        typer.Option("--tool", help="Select a tool for explicit installation (repeatable)."),
+    ] = None,
+    target_dir: Annotated[
+        Path | None,
+        typer.Option("--target-dir", help="Explicit directory for installed tool binaries."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Report or plan installation of missing tools; never installs silently."""
+    from nvim_forge.workflows.bootstrap import run_bootstrap
 
     def action() -> Result[Any]:
-        _not_implemented("bootstrap", "Phase 02")
-        return Result()
+        return run_bootstrap(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            dry_run=dry_run,
+            execute=execute,
+            tools=tools,
+            target_dir=target_dir,
+        )
 
-    _ = dry_run
     _run("bootstrap", as_json, action)
 
 

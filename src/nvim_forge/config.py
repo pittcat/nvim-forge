@@ -44,7 +44,7 @@ def resolve_executable(
     if env_var and environ.get(env_var):
         return environ[env_var]
     if default:
-        return shutil.which(default, path=environ.get("PATH"))
+        return shutil.which(default, path=environ.get("PATH", ""))
     return None
 
 

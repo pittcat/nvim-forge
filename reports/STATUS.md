@@ -3,7 +3,7 @@
 | 阶段 | 状态 | 报告 |
 |---|---|---|
 | 01 Foundation | PASS | [01-REPORT.md](01-REPORT.md) |
-| 02 Toolchain/Lux | PENDING | - |
+| 02 Toolchain/Lux | PASS | [02-REPORT.md](02-REPORT.md) |
 | 03 Scaffold Basic | PENDING | - |
 | 04 Dev/Test Workflow | PENDING | - |
 | 05 Templates | PENDING | - |
@@ -13,4 +13,4 @@
 
 ## 当前阶段
 
-Phase 01 完成，待 commit 后进入 Phase 02。
+Phase 02 完成，待 commit 后进入 Phase 03。

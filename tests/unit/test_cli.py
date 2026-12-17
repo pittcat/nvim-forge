@@ -56,8 +56,6 @@ def test_unknown_command_is_usage_error(capsys) -> None:
         ["new", "demo"],
         ["init"],
         ["templates"],
-        ["doctor"],
-        ["bootstrap", "--dry-run"],
         ["dev", "--headless"],
         ["test"],
         ["check"],
@@ -102,7 +100,7 @@ def test_usage_error_json_envelope(capsys) -> None:
 def test_error_does_not_leak_environment_secret(capsys, monkeypatch) -> None:
     secret = "SUPER_SECRET_TOKEN_12345"
     monkeypatch.setenv("SECRET_API_TOKEN", secret)
-    code, out, err = _capture(capsys, ["doctor", "--json"])
+    code, out, err = _capture(capsys, ["new", "demo", "--json"])
     assert code != 0
     assert secret not in out
     assert secret not in err
