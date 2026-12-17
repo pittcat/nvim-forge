@@ -36,22 +36,22 @@
       "role": "config"
     },
     {
-      "source": "files/gitignore.j2",
+      "source": "shared/files/gitignore.j2",
       "output": ".gitignore",
       "role": "config"
     },
     {
-      "source": "files/luarc.json.j2",
+      "source": "shared/files/luarc.json.j2",
       "output": ".luarc.json",
       "role": "config"
     },
     {
-      "source": "files/stylua.toml.j2",
+      "source": "shared/files/stylua.toml.j2",
       "output": "stylua.toml",
       "role": "config"
     },
     {
-      "source": "files/selene.toml.j2",
+      "source": "shared/files/selene.toml.j2",
       "output": "selene.toml",
       "role": "config"
     },
@@ -121,7 +121,7 @@
       "role": "implementation"
     },
     {
-      "source": "files/tests_minimal_init.lua.j2",
+      "source": "shared/files/tests_minimal_init.lua.j2",
       "output": "tests/minimal_init.lua",
       "role": "engineering"
     },
@@ -131,7 +131,7 @@
       "role": "engineering"
     },
     {
-      "source": "files/scripts_dev.lua.j2",
+      "source": "shared/files/scripts_dev.lua.j2",
       "output": "scripts/dev.lua",
       "role": "engineering"
     },
@@ -161,7 +161,7 @@
       "role": "config"
     },
     {
-      "source": "files/scripts_test.lua.j2",
+      "source": "shared/files/scripts_test.lua.j2",
       "output": "scripts/test.lua",
       "role": "engineering"
     }
@@ -181,5 +181,14 @@
     ".agents/rules/dependencies.md",
     ".agents/rules/testing.md",
     ".agents/rules/debugging.md"
-  ]
+  ],
+  "features": {
+    "command": true,
+    "healthcheck": true,
+    "pure_lua": false,
+    "tui": false,
+    "streaming": false,
+    "jsonrpc": false,
+    "runtime_dependencies": []
+  }
 }

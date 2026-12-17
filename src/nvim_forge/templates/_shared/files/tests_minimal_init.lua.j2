@@ -90,9 +90,19 @@ if #c_patterns > 0 then
   package.cpath = table.concat(c_patterns, ";") .. ";" .. package.cpath
 end
 
--- Explicitly load plugin entries so tests also work when Neovim is started
--- with --clean (which implies --noplugin, as mini.test child processes do).
-vim.cmd("runtime! plugin/*.lua")
+-- Explicitly load this project's plugin entries so tests also work when Neovim
+-- is started with --clean (which implies --noplugin, as mini.test child
+-- processes do). Only project plugins are sourced.
+local plugin_dir = vim.fs.joinpath(root, "plugin")
+if vim.fn.isdirectory(plugin_dir) == 1 then
+  local names = vim.fn.readdir(plugin_dir)
+  table.sort(names)
+  for _, name in ipairs(names) do
+    if name:match("%.lua$") then
+      dofile(vim.fs.joinpath(plugin_dir, name))
+    end
+  end
+end
 
 -- Return the resolved root for scripts that load this file via dofile().
 return root

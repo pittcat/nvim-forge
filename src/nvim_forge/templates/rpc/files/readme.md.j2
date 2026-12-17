@@ -1,0 +1,154 @@
+# {{ project_name }}
+
+{{ template_description }}. Lua namespace: `{{ namespace }}`, user command: `:{{ command_name }}`.
+
+This project is self-contained: it can be developed, tested, debugged and
+consumed with native Neovim commands only. `nvim-forge` is a one-time
+generator, not a dependency. The plugin has **no runtime Lua dependencies**.
+
+## Scope and non-goals
+
+- Local **JSON-RPC 2.0 over stdio** using strict `Content-Length` framing
+  (LSP-style headers), matching the included local mock server.
+- Only a local subprocess stdio transport is implemented (and a transport table
+  can be injected for tests). **No TCP/UDP listener or network port is opened.**
+- This is **not** an MCP implementation and does not claim MCP compatibility;
+  plain JSON-RPC 2.0 must not be presented as MCP.
+- No commercial Agent/account/API key is required.
+
+## Requirements
+
+- Neovim >= {{ min_nvim }} with LuaJIT (uses `vim.uv`, `vim.json`).
+- Lux (`lx`) for developer/test dependency management.
+- `mini.nvim` v0.18.0 is a pinned **test-only** Git dependency installed by
+  `lx sync --lua-version 5.1`; not shipped to consumers.
+- Optional: `stylua`, `selene`.
+
+## Native workflow (no nvim-forge required)
+
+```bash
+lx sync --lua-version 5.1
+
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all --report /tmp/{{ namespace }}-report.json
+nvim -l scripts/dev.lua --headless
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+stylua --check .
+selene .
+```
+
+## Usage
+
+```lua
+local rpc = require("{{ namespace }}")
+rpc.setup({ timeout_ms = 2000, max_frame_bytes = 1024 * 1024 })
+
+local client = rpc.new_client({
+  argv = { "nvim", "--headless", "-u", "NONE", "-l", "scripts/mock_rpc_server.lua" },
+  timeout_ms = 1000,
+})
+
+-- Synchronous request (returns result, err)
+local echoed, err = client:request_sync("echo", { text = "hi" })
+local sum, add_err = client:request_sync("add", { 1, 2, 3 })
+local _, fail_err = client:request_sync("fail", nil) -- { code = -32099, message = "mock failure" }
+
+-- Asynchronous / concurrent requests (callback(err, result))
+local id1 = client:request("echo", { v = 1 }, function(request_err, result) end)
+local id2 = client:request("add", { 4, 5 }, function(request_err, result) end)
+
+-- Cancellation sends $/cancelRequest and resolves locally with ERRORS.CANCELLED
+client:cancel(id1, "no longer needed")
+
+-- Shutdown sends shutdown request + exit notification and closes transport
+local _, shutdown_err = client:shutdown()
+```
+
+### Public modules
+
+| Module | Purpose |
+|---|---|
+| `{{ namespace }}` | `setup`, `new_client`, `status`, `show`, `framing`, `ERRORS` |
+| `{{ namespace }}.framing` | `encode`, `new_decoder`, strict Content-Length framing (max header/frame size) |
+| `{{ namespace }}.client` | `new`/`new_client`, stdio transport, request IDs, timeout, cancel, shutdown, protocol errors |
+| `{{ namespace }}.config` | Defaults and validation |
+| `{{ namespace }}.health` | `:checkhealth {{ namespace }}` |
+
+### Behavioral guarantees
+
+- **Strict framing**: header lines must be `Name: value` CRLF-terminated, exactly
+  one numeric `Content-Length`, header limit 8 KiB, frame limit configurable
+  (default 1 MiB). Framing errors discard the buffer instead of guessing;
+  invalid JSON bodies are reported without desynchronizing subsequent frames.
+- **Request IDs**: monotonically increasing per client; responses are matched by
+  id; late/unknown-id responses are tracked (`client:late_responses()`) without
+  crashing.
+- **Errors**: JSON-RPC error objects `{ code, message, data? }` plus client
+  codes: timeout `-32001`, cancelled `-32800`, transport `-32000`.
+- **Timeout**: per-client default and per-request override; a timer resolves the
+  pending request with timeout code.
+- **Cancel**: removes pending request, closes its timer, sends
+  `$/cancelRequest` notification with `{ id, reason }`, resolves with cancelled.
+- **Shutdown/cleanup**: sends `shutdown`, waits for result, sends `exit`, closes
+  stdin/stdout/stderr pipes, kills the process if it did not exit, and fails
+  remaining pending requests with transport error. `close()` is idempotent.
+
+## Mock server and tests
+
+`scripts/mock_rpc_server.lua` is a deterministic stdio JSON-RPC 2.0 server
+(`nvim --headless -u NONE -l scripts/mock_rpc_server.lua --delay-ms 0`) with
+methods `echo`, `add`, `slow {ms}`, `fail`, `malformed`, `shutdown` and `exit`
+notification.
+
+```bash
+# Unit: framing + client state machine with injected transport
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+
+# Integration: real stdio subprocess roundtrip, concurrent ids,
+# malformed frame handling, timeout, cancel and shutdown
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+```
+
+Available mini.test suites: `unit`, `integration` (no `ui` suite). Exit codes
+from `scripts/test.lua`: `0` pass, `1` failure/empty, `2` usage, `3` missing
+mini.test.
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API |
+| `lua/{{ namespace }}/framing.lua` | Content-Length framing codec/decoder |
+| `lua/{{ namespace }}/client.lua` | JSON-RPC client + uv stdio transport |
+| `lua/{{ namespace }}/config.lua` | Defaults/validation |
+| `lua/{{ namespace }}/health.lua` | health check |
+| `plugin/{{ namespace }}.lua` | Lightweight `:{{ command_name }}` command |
+| `scripts/mock_rpc_server.lua` | Deterministic local stdio test server |
+| `scripts/test.lua`, `tests/` | mini.test runner and unit/integration tests |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile (commit `lux.lock`) |
+| `.agents/rules/` | Shared project rules for humans and AI agents |
+
+## Dependencies and release
+
+`lsx sync --lua-version 5.1` installs test dependencies into `.lux/`; commit
+`lux.lock`, never `.lux/`. Replace `OWNER` in the `lux.toml` `[source]`
+placeholder, commit, tag `v{{ version }}`, then run
+`lx generate-rockspec --lua-version 5.1 --version {{ version }}` and inspect
+package/modules/dependencies. Consumer installation is via Git/pack or a built
+rockspec (no runtime Lua dependencies); consumers need neither Python/uv nor
+nvim-forge.
+
+## Development rules
+
+- `.agents/rules/architecture.md`
+- `.agents/rules/lua-style.md`
+- `.agents/rules/neovim-api.md`
+- `.agents/rules/dependencies.md`
+- `.agents/rules/testing.md`
+- `.agents/rules/debugging.md`
+
+`AGENTS.md` and `CLAUDE.md` point to the same shared rule set.

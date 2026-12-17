@@ -1,0 +1,68 @@
+# {{ project_name }} — Agent Guide
+
+Both `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code) are generated from the
+same project data and point to the shared rules in `.agents/rules/`. Do not
+assume a client auto-discovers rules or that a global skill is installed.
+
+## Project goal
+
+{{ project_name }} is a pure Lua library generated from template `{{ template_id }}`.
+It targets Lua 5.1 / LuaJIT (and Neovim >= {{ min_nvim }}) and exposes module
+`{{ namespace }}` with deterministic, validated functions. It has **no plugin
+entry, no user command and no window/UI requirements**; do not reference `vim`
+from library code.
+
+## Module locations
+
+| Path | Responsibility |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Pure Lua API (`normalize_text`, `clamp`, `chunk`, `version`) |
+| `tests/unit/test_library.lua` | mini.test unit tests inside Neovim |
+| `tests/pure_lua_spec.lua` | Standalone pure-Lua spec (Lua 5.1/LuaJIT) |
+| `tests/smoke.lua` | Neovim smoke assertions |
+| `tests/minimal_init.lua` | Isolated runtimepath + Lux test dependency loader |
+| `scripts/test.lua` | mini.test runner with JSON report |
+| `scripts/dev.lua` | Isolated dev launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile (commit `lux.lock`) |
+
+## Task → rules
+
+| Task | Read first |
+|---|---|
+| Change/extend public library functions | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
+| Add or change definitions in `lux.toml` | `.agents/rules/dependencies.md` |
+| Write or fix tests | `.agents/rules/testing.md` |
+| Reproduce or debug a failure | `.agents/rules/debugging.md` |
+| Generate a rockspec / release | `.agents/rules/dependencies.md` |
+
+## Native commands (no nvim-forge required)
+
+```bash
+lx sync --lua-version 5.1
+lua tests/pure_lua_spec.lua
+nvim --headless -u NONE -l tests/pure_lua_spec.lua
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+nvim -l scripts/dev.lua --headless
+stylua --check .
+selene .
+```
+
+## Completion criteria
+
+1. Library code keeps zero references to `vim`/Neovim globals and remains Lua
+   5.1/LuaJIT compatible (no 5.2+ syntax or stdlib).
+2. Boundary inputs (wrong types, unknown options, NaN/infinity, invalid ranges,
+   non-array tables) raise clear errors and valid inputs are deterministic.
+3. `lua tests/pure_lua_spec.lua`, Neovim pure spec, `scripts/test.lua --suite
+   unit`, and `tests/smoke.lua` all pass with real exit codes.
+4. `lx sync --lua-version 5.1` succeeds when `lux.toml` changes; rockspec
+   generation is verified after replacing the `OWNER` source placeholder.
+5. Docs and `.agents/rules/` stay consistent with the API.
+
+## Debugging and MCP
+
+Native debugging: `.agents/rules/debugging.md`. If `.mcp.json` and project
+skills exist, client trust and MCP connection must still be confirmed in the
+client; this project never contains the global `nvim-forge` skill.

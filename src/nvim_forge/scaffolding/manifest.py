@@ -37,6 +37,8 @@ class TemplateManifest:
     mcp_files: tuple[str, ...]
     mcp_skill_dirs: tuple[str, ...]
     rules: tuple[str, ...]
+    features: dict[str, Any]
+    template_vars: dict[str, Any]
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +54,7 @@ class TemplateManifest:
             "mcp_files": list(self.mcp_files),
             "mcp_skill_dirs": list(self.mcp_skill_dirs),
             "rules": list(self.rules),
+            "features": dict(self.features),
         }
 
 
@@ -114,6 +117,8 @@ def _read_manifest(template_dir: Traversable) -> TemplateManifest:
         mcp_files=tuple(str(item) for item in raw.get("mcp_files", [])),
         mcp_skill_dirs=tuple(str(item) for item in raw.get("mcp_skill_dirs", [])),
         rules=tuple(str(item) for item in raw.get("rules", [])),
+        features=dict(raw.get("features", {})),
+        template_vars=dict(raw.get("template_vars", {})),
     )
 
 
@@ -139,7 +144,10 @@ def load_template(template_id: str) -> TemplateManifest:
 
 def read_template_source(template_id: str, source: str) -> str:
     rel = validate_relative_path(source)
-    target = _templates_root().joinpath(template_id, *rel.parts)
+    if rel.parts[0] == "shared":
+        target = _templates_root().joinpath("_shared", *rel.parts[1:])
+    else:
+        target = _templates_root().joinpath(template_id, *rel.parts)
     try:
         return target.read_text(encoding="utf-8")
     except FileNotFoundError as exc:

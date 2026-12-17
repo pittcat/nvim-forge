@@ -52,6 +52,20 @@ uv run nvim-forge init --path ./existing.nvim --dry-run
 uv run nvim-forge templates --json
 ```
 
+Available templates (`--template <id>`):
+
+| Template | What you get |
+|---|---|
+| `basic` | Plugin with `setup`, `:Command`, status API, `checkhealth`, unit/integration/UI tests |
+| `library` | Pure Lua library (Lua 5.1/LuaJIT, no `vim`), standalone pure-Lua spec, rockspec support |
+| `tui` | Interactive floating TUI panel on `morph.nvim` (pinned Git dependency) with keys, cleanup and screen tests |
+| `agent` | Replaceable-transport streaming session state machine, local fixture/mock CLI, streaming UI |
+| `rpc` | Local JSON-RPC 2.0 over stdio with strict Content-Length framing, timeout/cancel/shutdown |
+
+See [docs/templates.md](docs/templates.md) for the capability matrix, dependency
+matrix and template-specific distribution limits (for example `tui` is Git-only
+because `morph.nvim` is not on LuaRocks).
+
 `new --path DIR` places the project in `DIR/NAME`; `init --path DIR` targets the
 existing project directory itself. Name normalization previews the mapping:
 `awesome.nvim` -> namespace `awesome`, command `:AwesomeStatus`, rock package

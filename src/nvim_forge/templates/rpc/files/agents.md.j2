@@ -1,0 +1,74 @@
+# {{ project_name }} — Agent Guide
+
+Both `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code) are generated from the
+same project data and point to the shared rules in `.agents/rules/`. Do not
+assume a client auto-discovers rules or that a global skill is installed.
+
+## Project goal
+
+{{ project_name }} is a Neovim plugin generated from template `{{ template_id }}`
+implementing a minimal **local JSON-RPC 2.0 client over stdio** with strict
+`Content-Length` framing, request IDs, timeout, cancellation, malformed-frame
+handling and clean shutdown. It targets Neovim >= {{ min_nvim }} (LuaJIT).
+It is not an MCP implementation and must not open network ports.
+
+## Module locations
+
+| Path | Responsibility |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API (`setup`, `new_client`, `status`, `show`) |
+| `lua/{{ namespace }}/framing.lua` | Strict Content-Length encode/decode |
+| `lua/{{ namespace }}/client.lua` | Request/response matching, timers, cancel, stdio transport, shutdown |
+| `lua/{{ namespace }}/config.lua` | Defaults and option validation |
+| `lua/{{ namespace }}/health.lua` | `:checkhealth {{ namespace }}` |
+| `plugin/{{ namespace }}.lua` | Lightweight `:{{ command_name }}` registration |
+| `scripts/mock_rpc_server.lua` | Deterministic local stdio server |
+| `tests/unit/test_framing.lua`, `tests/unit/test_client.lua` | Unit tests |
+| `tests/integration/test_stdio_server.lua` | Real stdio subprocess tests |
+| `scripts/test.lua` | mini.test runner with JSON report |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile |
+
+## Task → rules
+
+| Task | Read first |
+|---|---|
+| Change framing/protocol behavior | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
+| Change transport/process/uv handling | `.agents/rules/neovim-api.md`, `.agents/rules/architecture.md` |
+| Add/change tests or mock server methods | `.agents/rules/testing.md` |
+| Dependencies or release/rockspec | `.agents/rules/dependencies.md` |
+| Reproduce a failure | `.agents/rules/debugging.md` |
+
+## Native commands (no nvim-forge required)
+
+```bash
+lx sync --lua-version 5.1
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all
+nvim -l scripts/dev.lua --headless
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+stylua --check .
+selene .
+```
+
+## Completion criteria
+
+1. Framing is strict (byte-accurate Content-Length, header/frame limits,
+   malformed frames reported without guessing boundaries).
+2. Requests match responses by id; concurrent requests work; error objects carry
+   numeric codes/messages; timeouts and cancellation resolve pending callbacks
+   and clear timers.
+3. Shutdown sends `shutdown` + `exit`, closes pipes and terminates lingering
+   processes; `close()` is idempotent; no uv handles or child processes leak.
+4. Unit and integration suites pass via real `scripts/test.lua` with non-zero
+   exit codes on failures; mock server stays local/stdin-stdout only.
+5. No network listening socket, no MCP claims, no consumer Python/uv/Forge
+   requirement.
+
+## Debugging and MCP
+
+Native debugging: `.agents/rules/debugging.md`. MCP project configs/skills (if
+present) require client trust/confirmation; this project never contains the
+global `nvim-forge` skill.

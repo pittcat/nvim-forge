@@ -1,0 +1,140 @@
+# {{ project_name }}
+
+{{ template_description }}. Lua namespace: `{{ namespace }}`, user command: `:{{ command_name }}`.
+
+This project is self-contained: it can be developed, tested and consumed with
+native Neovim commands only. `nvim-forge` is a one-time generator, not a
+dependency. **No commercial Agent, account, model API or network access is
+required** — the default transports are deterministic local fixtures/mock CLI.
+
+## Architecture and transports
+
+- `transport.lua`: replaceable transport registry (`register`, `unregister`,
+  `names`, `new`). Built-ins:
+  - `fixture` (default): in-process libuv timer streams deterministic chunks;
+    supports `chunks`, `delay_ms`, `fail_at` (number of chunks to emit before failing; 0 fails immediately), `fail_message`.
+  - `cli`: spawns a local command via `vim.uv.spawn` and exchanges
+    newline-delimited JSON events (`{"type":"prompt","text":...}` on stdin;
+    `chunk`/`done`/`error` on stdout). `scripts/mock_agent_cli.lua` is a
+    deterministic local mock CLI (`nvim --headless -u NONE -l scripts/mock_agent_cli.lua [--delay-ms N] [--fail]`).
+- `session.lua`: state machine `idle -> running -> streaming -> completed |
+  cancelled | failed`; messages, streaming events (`state`, `message`, `chunk`,
+  `done`, `error`, `cancelled`), subscribers, timeout, cancellation and
+  cleanup. Timeout fails with code `timeout` (default 5000 ms).
+- `ui.lua`: native streaming UI — scratch buffer in a floating window showing
+  state, prompt, streamed response, last event and hints; buffer-local keys
+  `q` (close UI) and `c` (cancel session). External `WinClosed` triggers the
+  same cleanup.
+- `init.lua`: `setup`, `new_session`, `start`, `cancel`, `open_ui`, `close_ui`,
+  `close`, `register_transport`, `transports`, `status`, `show`.
+- External Agent integrations plug in via `plugin.register_transport(name,
+  factory)`: a factory returns a transport object implementing
+  `start(prompt, emit)`, `cancel()`, `close()`. No specific third-party Agent
+  is claimed as supported; adapters must be written and tested separately.
+
+## Requirements
+
+- Neovim >= {{ min_nvim }} with LuaJIT (`vim.uv`, `vim.json`).
+- Lux (`lx`) for developer dependency management; `mini.nvim` v0.18.0 is a
+  pinned test-only Git dependency installed by `lx sync --lua-version 5.1`.
+- Optional: `stylua`, `selene`.
+
+## Native workflow (no nvim-forge required)
+
+```bash
+lx sync --lua-version 5.1
+
+# Smoke (fixture session + UI open/close; works in headless -l)
+nvim --headless -u tests/minimal_init.lua -l tests/smoke.lua
+
+# mini.test suites
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all --report /tmp/{{ namespace }}-report.json
+
+# Isolated dev instance / health / static tooling
+nvim -l scripts/dev.lua --headless
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+stylua --check .
+selene .
+```
+
+Exit codes from `scripts/test.lua`: `0` pass, `1` failure/empty, `2` bad args,
+`3` missing `mini.test` (run `lx sync --lua-version 5.1`).
+
+## Usage
+
+```lua
+local agent = require("{{ namespace }}")
+agent.setup({
+  transport = "fixture",          -- or "cli" or a registered transport
+  chunks = { "Hello", " ", "world" },
+  delay_ms = 5,
+  timeout_ms = 5000,
+  default_prompt = "hello agent",
+  ui_width = 64,
+  ui_height = 12,
+})
+
+-- Programmatic streaming session
+local session = agent.start("hello")
+local unsubscribe = session:subscribe(function(event) end)
+-- session:cancel("reason") / session:state() / session:response() / session:snapshot()
+-- session:close()
+
+-- Streaming UI (floating scratch buffer; q closes UI, c cancels session)
+agent.open_ui(session)
+agent.close_ui()
+
+-- Mock CLI transport
+local cli_session = agent.new_session({
+  transport = "cli",
+  transport_opts = {
+    argv = { "nvim", "--headless", "-u", "NONE", "-l", "scripts/mock_agent_cli.lua" },
+  },
+})
+cli_session:start("hello mock")
+```
+
+`:{{ command_name }}` toggles the streaming UI and starts a default fixture
+session when needed (lazy `require`).
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API and session/UI coordination |
+| `lua/{{ namespace }}/config.lua` | Defaults and validation |
+| `lua/{{ namespace }}/transport.lua` | Transport registry, fixture and CLI transports |
+| `lua/{{ namespace }}/session.lua` | State machine, events, timeout, cancel, cleanup |
+| `lua/{{ namespace }}/ui.lua` | Streaming UI window/buffer/keymaps and cleanup |
+| `lua/{{ namespace }}/health.lua` | `:checkhealth {{ namespace }}` |
+| `plugin/{{ namespace }}.lua` | Lightweight `:{{ command_name }}` command |
+| `scripts/mock_agent_cli.lua` | Deterministic local mock CLI transport |
+| `tests/unit/test_config.lua`, `tests/unit/test_session.lua` | Unit tests |
+| `tests/integration/test_stream_ui.lua` | Child Neovim UI/keys/transports/cleanup tests |
+| `tests/smoke.lua` | Headless fixture session + UI smoke |
+| `scripts/test.lua`, `scripts/dev.lua` | Native test runner and isolated dev launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile (commit `lux.lock`) |
+| `.agents/rules/` | Shared project rules |
+
+## Dependencies and release
+
+No runtime Lua dependencies; consumers install via Git/pack or a built
+rockspec (no Python/uv/Forge needed). Replace `OWNER` in the `lux.toml`
+`[source]` placeholder, commit, tag `v{{ version }}`, then run
+`lx generate-rockspec --lua-version 5.1 --version {{ version }}` and verify
+modules/dependencies. Test dependencies (mini.nvim) are never shipped.
+
+## Development rules
+
+- `.agents/rules/architecture.md`
+- `.agents/rules/lua-style.md`
+- `.agents/rules/neovim-api.md`
+- `.agents/rules/dependencies.md`
+- `.agents/rules/testing.md`
+- `.agents/rules/debugging.md`
+
+`AGENTS.md` and `CLAUDE.md` point to the same shared rule set.

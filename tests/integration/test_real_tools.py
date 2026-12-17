@@ -84,7 +84,7 @@ def test_real_lux_sync_and_neovim_luajit_require(tmp_path: Path, sandbox: Path) 
         'type = "builtin"\n',
         encoding="utf-8",
     )
-    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ))
+    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ), include_proxy=False)
     # Ensure the selected lx/nvim directories are on the child PATH.
     path_parts = [str(Path(lx).parent), str(Path(nvim).parent), env.get("PATH", "")]
     env["PATH"] = os.pathsep.join(part for part in path_parts if part)
@@ -179,7 +179,7 @@ def test_real_lux_sync_dependency_free_project_offline(tmp_path: Path, sandbox: 
         'package = "plain.nvim"\nversion = "0.1.0"\nlua = ">=5.1"\n\n[build]\ntype = "builtin"\n',
         encoding="utf-8",
     )
-    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ))
+    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ), include_proxy=False)
     env["PATH"] = os.pathsep.join([str(Path(lx).parent), env.get("PATH", "")])
     # Force any accidental network attempt to fail fast.
     env["HTTP_PROXY"] = "http://127.0.0.1:9"

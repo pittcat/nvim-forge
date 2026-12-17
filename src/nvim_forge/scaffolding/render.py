@@ -81,6 +81,8 @@ def build_context(
         "version": version,
         "generator_version": generator_version,
     }
+    if manifest.template_vars:
+        context.update(manifest.template_vars)
     if extra:
         context.update(extra)
     return context
@@ -147,7 +149,7 @@ def render_project(
     expected_entry = f"lua/{names.namespace}/init.lua"
     if expected_entry not in paths:
         raise TemplateError(f"template {manifest.id} did not render entry module {expected_entry}")
-    if names.plugin_file not in paths:
+    if manifest.features.get("plugin_entry", True) and names.plugin_file not in paths:
         raise TemplateError(
             f"template {manifest.id} did not render plugin entry {names.plugin_file}"
         )

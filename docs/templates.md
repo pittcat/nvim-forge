@@ -1,0 +1,126 @@
+# Templates, capabilities and dependency matrix
+
+`nvim-forge templates --json` lists every packaged template with its
+`description`, `capabilities`, `requirements`, public `features`, `rules` and
+generated file manifest. All templates share the same project-level contract:
+`AGENTS.md` + `CLAUDE.md` (identical content pointing to `.agents/rules/`),
+local project skills via `nvim-mcp` (`.agents/skills/`, `.claude/skills/`),
+`.mcp.json` + `.codex/config.toml` (unless `--no-mcp`), native `lux.toml` /
+`lux.lock`, `tests/minimal_init.lua`, `scripts/test.lua`, `scripts/dev.lua`,
+`doc/<namespace>.txt`, and no project-level `nvim-forge` skill.
+
+## Shared template layer
+
+- `src/nvim_forge/templates/_shared/files/`: `.gitignore`, `.luarc.json`,
+  `stylua.toml`, `selene.toml`, `tests/minimal_init.lua`, `scripts/test.lua`,
+  `scripts/dev.lua` — referenced by every manifest via `shared/files/...`
+  (`scaffolding/manifest.py` resolves shared sources; `scaffolding/render.py`
+  loads all template sources from packaged resources).
+- Shared Python layers reused by all templates: manifest loading/validation,
+  Jinja2 `StrictUndefined` rendering with path/residue checks, LuaJIT syntax
+  validation via Neovim, atomic `new`, transactional `init`, MCP config
+  merging + nvim-mcp skills installation, isolated runtime environment, test
+  runner/JSON report, check/fmt/docs workflows.
+
+## Template matrix
+
+| Template | Purpose | Entry / modules | min_nvim | Runtime deps | Test suites | Consumer install |
+|---|---|---|---|---|---|---|
+| `basic` | Plugin with `setup`, `:Command`, status API, `checkhealth` | `plugin/<ns>.lua`, `lua/<ns>/{init,config,health}.lua` | 0.10.0 | none | unit, integration, ui | Git/pack, rockspec |
+| `library` | Pure Lua deterministic library (no `vim`), validation, errors | `lua/<ns>/init.lua` (no plugin entry) | 0.10.0 (tests) | none | unit + standalone pure-Lua spec (Lua 5.1/LuaJIT) | copy `lua/`, rockspec |
+| `tui` | Interactive floating status panel via morph.nvim, keys/cleanup/screen | `plugin/<ns>.lua`, `lua/<ns>/{init,config,panel,health}.lua` | 0.12.0 | `morph-nvim` v0.2.4 (Git) | unit, integration, ui | **Git only** (pinned morph.nvim) |
+| `agent` | Replaceable-transport streaming sessions, state machine, cancel/timeout, streaming UI, mock CLI | `plugin/<ns>.lua`, `lua/<ns>/{init,config,transport,session,ui,health}.lua`, `scripts/mock_agent_cli.lua` | 0.10.0 | none | unit, integration | Git/pack, rockspec |
+| `rpc` | Local JSON-RPC 2.0 over stdio, strict Content-Length framing, timeout/cancel/shutdown | `plugin/<ns>.lua`, `lua/<ns>/{init,config,framing,client,health}.lua`, `scripts/mock_rpc_server.lua` | 0.10.0 | none | unit, integration | Git/pack, rockspec |
+
+Feature flags exposed via `templates --json` (`features` field):
+`plugin_entry`, `command`, `healthcheck`, `pure_lua`, `tui`, `ui_framework`,
+`streaming`, `streaming_ui`, `transports`, `jsonrpc`, `transport`,
+`network_ports`, `runtime_dependencies`, `consumer_install`,
+`luarocks_publishable`.
+
+## Template-specific notes
+
+### basic
+- `setup(opts)` validation/merge/idempotency, `status()`, `show()`, lazy
+  `require` in `:<Command>`, `checkhealth` module; UI test uses a scratch
+  status buffer with real keypresses and a committed screen baseline.
+
+### library
+- Pure Lua 5.1/LuaJIT library: no `vim` references, no plugin entry, no
+  command/window requirements. Deterministic `normalize_text`, `clamp`,
+  `chunk` with strict type/option/NaN/array validation.
+- Verified under plain Lua 5.1 (`lua tests/pure_lua_spec.lua`), LuaJIT via
+  `nvim -l tests/pure_lua_spec.lua`, and Neovim mini.test.
+- `lux.toml` contains `[build.modules]` and a placeholder `[source]` URL
+  (`OWNER` must be replaced before publishing). After commit/tag,
+  `lx generate-rockspec --lua-version 5.1 --version <v>` produces a
+  `rockspec_format = "3.1"` file with package, source tag, modules and runtime
+  dependencies only (no test deps).
+
+### tui
+- Uses `morph.nvim` as the preferred UI framework, pinned as a **runtime Git
+  dependency** (`github:jrop/morph.nvim`, tag `v0.2.4`, MIT) in
+  `[dependencies.morph-nvim]`. Lux 0.55.10 installs it into the project tree
+  and records tag/integrity in `lux.lock`.
+- **Distribution limit**: `morph.nvim` is not published on LuaRocks and Lux
+  documents that Git dependencies cannot be published to luarocks.org. The
+  template is therefore Git-only: README provides lazy.nvim (`tag = "v0.2.4"`)
+  and vim.pack/pack declarations; consumers must install the same pinned tag.
+  Generated rockspecs contain `morph-nvim==v0.2.4` and are not LuaRocks
+  publishable. No vendoring and no nvelope/nvl are used.
+- Panel: floating scratch window, buffer-local morph keymaps (`+`, `<CR>`,
+  `-`, `r`, `q`), `WinClosed` autocmd cleanup, idempotent teardown; UI test
+  uses committed 80x24 baseline (`ignore_attr=true`) with explicit update via
+  `NVIM_FORGE_UPDATE_SCREENSHOTS=1`.
+
+### agent
+- Replaceable transport registry (`register_transport(name, factory)`):
+  built-in `fixture` (in-process deterministic timer stream with
+  `chunks`/`delay_ms`/`fail_at`/`fail_message`) and `cli` (local subprocess
+  newline-delimited JSON protocol with included `scripts/mock_agent_cli.lua`).
+- Session state machine `idle -> running -> streaming -> completed |
+  cancelled | failed` with events (`state`, `message`, `chunk`, `done`,
+  `error`, `cancelled`), subscribers, timeout, cancellation and strict cleanup
+  (timers/pipes/process handles/subscribers).
+- Streaming UI: floating scratch buffer showing state/prompt/response/last
+  event, keys `q` close / `c` cancel, external close cleanup.
+- No commercial Agent, account, model API key or network is required; external
+  integrations are user-registered transports and are not claimed supported.
+
+### rpc
+- Local JSON-RPC 2.0 client over **stdio subprocess only** with strict
+  `Content-Length` framing (8 KiB header limit, 1 MiB default frame limit,
+  byte-accurate lengths, malformed frame/invalid JSON reporting without
+  guessing boundaries).
+- Request ids, concurrent callbacks, timeout, `$/cancelRequest`, late-response
+  tracking, structured errors, `shutdown` + `exit` + process/handle cleanup,
+  idempotent `close()`.
+- No TCP/UDP listeners or network ports; this is **not** an MCP
+  implementation despite using JSON-RPC 2.0; no MCP claims.
+
+## Dependency matrix
+
+| Dependency | Source | Version requirement | License | Scope | C extension? | Offline feasibility | Consumer install |
+|---|---|---|---|---|---|---|---|
+| `mini-nvim` | GitHub `echasnovski/mini.nvim` (Git) | pinned `v0.18.0` in every template `[test_dependencies]` | MIT | test/dev only (never shipped in runtime rockspec) | No (pure Lua) | Network needed for first `lx sync` to fetch the pinned tag; afterwards `.lux/5.1/test_dependencies/5.1/<hash>-mini-nvim@v0.18.0-1/src` is project-local and loaded by `tests/minimal_init.lua`; no network needed to run tests | Not a consumer dependency |
+| `morph-nvim` (tui only) | GitHub `jrop/morph.nvim` (Git) | pinned `v0.2.4` in `[dependencies.morph-nvim]` | MIT | runtime (tui template only) | No (pure Lua; vendors pure-Lua helpers `img.nvim` etc. inside its `src/morph/vendor`) | First `lx sync` requires network; afterwards loaded from project `.lux/5.1/<hash>-morph-nvim@v0.2.4-1/src`; no network at runtime | Git only: install `jrop/morph.nvim` at `v0.2.4` alongside plugin (lazy.nvim `tag = "v0.2.4"`, vim.pack/pack dir); not on LuaRocks |
+| Neovim | local/system or CI install | `>= 0.10.0` basic/library/agent/rpc, `>= 0.12.0` tui | Apache-2.0 (Neovim) | runtime host | N/A (LuaJIT 2.1 / Lua 5.1 ABI) | Required on dev/consumer machines; no Python/uv/Forge needed | Install Neovim |
+| Lux (`lx`) | GitHub `lumen-oss/lux` release | tested `0.55.10` | LGPL-3.0+ | developer dependency sync / rockspec generation | Rust binary | Needed for `lx sync`; after sync native tests run with Neovim only | Not a consumer dependency |
+| Lua 5.1 interpreter | system `lua` (optional) | Lua 5.1 (or LuaJIT) | MIT (Lua) | standalone pure-Lua spec for `library` | No | Optional; LuaJIT via `nvim -l` also verified | Not required |
+
+No template uses native Lua C extensions by default. Native C modules in
+third-party rocks would require Lua 5.1/LuaJIT ABI matching and cross-platform
+verification, and are not claimed.
+
+## Test and verification matrix
+
+| Template | Unit / API | Integration | UI / screen | Native workflow | Consumer verification |
+|---|---|---|---|---|---|
+| `basic` | config/setup/status/health + smoke | command lazy require, health buffer | 80x24 status buffer, keys, committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git/pack runtimepath (Phase 03/07) + rockspec (Phase 07) |
+| `library` | mini.test unit + pure Lua 5.1 + LuaJIT spec | Neovim require (no plugin entry) | N/A (no window/command requirements) | `lua` pure spec, `nvim -l` pure spec, smoke, unit, docs, stylua | copy `lua/` pure Lua 5.1 + Neovim require; rockspec generated & syntax-checked |
+| `tui` | config validation | open window/extmarks/keymaps/keys/state/close/external WinClosed/repeat cleanup | screen text + key change + `q` close + committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git pack/start with pinned `morph.nvim` copied from installed tree; panel renders & cleans |
+| `agent` | config + state machine/events/cancel/failure/timeout/repeat cleanup | child Neovim streaming UI, `c`/`q`, WinClosed, repeat cleanup, real mock CLI stream/fail/cancel | buffer state/response/error/cancel updates | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start fixture session completes; no Forge/.lux |
+| `rpc` | strict framing + client state machine (fake transport) | real stdio mock server roundtrip, concurrent ids, malformed frame, timeout, cancel, shutdown/exit | N/A | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start framing + real stdio echo/shutdown with copied mock server |
+
+MacOS/Windows execution and minimum/stable Neovim matrix are verified in Phase
+07 CI; anything not executed is reported as unverified.

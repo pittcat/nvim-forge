@@ -196,11 +196,24 @@ class LuxAdapter(Adapter):
         sandbox_root: Path,
         *,
         base: Mapping[str, str] | None = None,
+        include_proxy: bool = True,
     ) -> dict[str, str]:
         """Environment that keeps Lux caches and trees inside ``sandbox_root``."""
         from nvim_forge.adapters.runner import minimal_env
 
         env = minimal_env(base)
+        if not include_proxy:
+            for key in (
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+            ):
+                env.pop(key, None)
         env["HOME"] = str(sandbox_root / "home")
         env["XDG_CACHE_HOME"] = str(sandbox_root / "home" / ".cache")
         env["XDG_DATA_HOME"] = str(sandbox_root / "home" / ".local" / "share")

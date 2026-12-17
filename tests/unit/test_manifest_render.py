@@ -126,6 +126,8 @@ def test_render_rejects_duplicate_outputs(monkeypatch) -> None:
         mcp_files=manifest.mcp_files,
         mcp_skill_dirs=manifest.mcp_skill_dirs,
         rules=manifest.rules,
+        features=manifest.features,
+        template_vars=manifest.template_vars,
     )
     with pytest.raises(TemplateError, match="duplicate"):
         render_project(mutated, names)

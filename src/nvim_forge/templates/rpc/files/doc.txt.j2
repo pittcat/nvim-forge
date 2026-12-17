@@ -1,0 +1,56 @@
+*{{ namespace }}.txt*                         {{ project_name }} documentation
+
+==============================================================================
+CONTENTS                                             *{{ namespace }}-contents*
+
+1. Overview ......................................... |{{ namespace }}-overview|
+2. Setup ............................................ |{{ namespace }}-setup|
+3. Client API ....................................... |{{ namespace }}-client|
+4. Commands ......................................... |{{ namespace }}-commands|
+
+==============================================================================
+1. Overview                                             *{{ namespace }}-overview*
+
+{{ project_name }} provides a minimal local JSON-RPC 2.0 client over stdio
+using strict Content-Length framing. It opens no network ports and is not an
+MCP implementation. Requires Neovim >= {{ min_nvim }} (LuaJIT).
+
+==============================================================================
+2. Setup                                                 *{{ namespace }}-setup*
+
+`require("{{ namespace }}").setup(opts)`
+
+Options: `timeout_ms` (positive integer, default 2000), `max_frame_bytes`
+(positive integer, default 1048576). Unknown keys/wrong types raise errors.
+
+==============================================================================
+3. Client API                                       *{{ namespace }}-client*
+
+`require("{{ namespace }}").new_client(opts)` -> Client
+  opts.argv: { executable, arg1, ... } to spawn a local stdio server, or
+  opts.transport for an injected transport. Supports timeout_ms and
+  max_frame_bytes overrides.
+
+Client methods:
+  `request(method, params, opts?)` -> id, err
+    opts may be a callback(err, result) or table { callback=, timeout_ms= }.
+  `request_sync(method, params, timeout_ms?)` -> result, err
+  `notify(method, params?)` -> ok, err
+  `cancel(id, reason?)` -> ok, err
+    Sends `$/cancelRequest` and resolves locally with error code -32800.
+  `shutdown()` -> result, err
+    Sends `shutdown` request and `exit` notification then closes transport.
+  `close()` -> nil (idempotent)
+  `is_closed()`, `is_exited()`, `protocol_errors()`, `late_responses()`,
+  `stderr()`
+
+Error codes: JSON-RPC standard codes plus timeout -32001, cancelled -32800,
+transport -32000.
+
+==============================================================================
+4. Commands                                           *{{ namespace }}-commands*
+
+:{{ command_name }}                                            *:{{ command_name }}*
+  Lazily requires the module and reports client status/usage via `vim.notify`.
+
+vim:tw=78:ts=8:ft=help:norl:

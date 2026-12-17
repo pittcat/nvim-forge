@@ -109,7 +109,7 @@ def synced_project(tmp_path: Path, tool_paths: dict[str, str]) -> Path:
     assert result.ok, result.message
     project = tmp_path / "workflow.nvim"
     sandbox = tmp_path / "lux-sandbox"
-    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ))
+    env = LuxAdapter.sandbox_env(sandbox, base=dict(os.environ), include_proxy=False)
     env["PATH"] = os.pathsep.join([str(Path(tool_paths["lx"]).parent), env.get("PATH", "")])
     sync = LuxAdapter(tool_paths["lx"], env=env, timeout=240).sync(project)
     assert sync.ok, sync.summary()

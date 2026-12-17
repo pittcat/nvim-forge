@@ -189,7 +189,9 @@ def test_new_default_generates_verified_basic_project(
     assert "smoke: ok" in smoke.stdout
 
     # Real Lux sync with isolated cache/tree; lockfile is reproducible.
-    sync_env = LuxAdapter.sandbox_env(tmp_path / "lux-sandbox", base=dict(os.environ))
+    sync_env = LuxAdapter.sandbox_env(
+        tmp_path / "lux-sandbox", base=dict(os.environ), include_proxy=False
+    )
     sync_env["PATH"] = os.pathsep.join(
         [str(Path(tool_paths["lx"]).parent), sync_env.get("PATH", "")]
     )

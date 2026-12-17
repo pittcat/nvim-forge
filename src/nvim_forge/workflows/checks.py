@@ -184,12 +184,16 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
         bool(entry_modules),
         f"found: {', '.join(entry_modules)}" if entry_modules else "no lua/<namespace>/init.lua",
     )
-    plugin_files = sorted((root / "plugin").glob("*.lua")) if (root / "plugin").is_dir() else []
-    add_check(
-        "plugin entry",
-        bool(plugin_files),
-        ", ".join(_rel(root, p) for p in plugin_files) if plugin_files else "no plugin/*.lua",
-    )
+    plugin_dir = root / "plugin"
+    if not plugin_dir.is_dir():
+        add_check("plugin entry", True, "no plugin directory (library-style)", skipped=True)
+    else:
+        plugin_files = sorted(plugin_dir.glob("*.lua"))
+        add_check(
+            "plugin entry",
+            bool(plugin_files),
+            ", ".join(_rel(root, p) for p in plugin_files) if plugin_files else "no plugin/*.lua",
+        )
     for required_file in ("tests/minimal_init.lua", "tests/smoke.lua", "scripts/test.lua"):
         add_check(
             required_file,
@@ -213,9 +217,12 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
 
     # --- Health check via minimal isolated init ---
     namespace = entry_modules[0] if entry_modules else None
+    health_module = root / "lua" / namespace / "health.lua" if namespace else None
     isolated = create_isolated_env(root, base_env=config.env, keep=False)
     try:
-        if required_tools["nvim"]["status"] == "ok" and namespace:
+        if health_module is None or not health_module.is_file():
+            add_check("health check", True, "no health module in template", skipped=True)
+        elif required_tools["nvim"]["status"] == "ok" and namespace:
             health_script = (
                 "local ns=" + json.dumps(namespace) + ";"
                 "local ok,mod=pcall(require,ns..'.health');"

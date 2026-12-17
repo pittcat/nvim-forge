@@ -1,0 +1,122 @@
+# {{ project_name }}
+
+{{ template_description }}. Pure Lua module namespace: `{{ namespace }}`.
+
+This project is self-contained: it can be developed, tested and released with
+Neovim and Lux only. `nvim-forge` is a one-time generator, not a dependency.
+The library itself does not reference `vim` and runs in plain Lua 5.1, LuaJIT
+and inside Neovim.
+
+## Requirements
+
+- Lua >= 5.1 / LuaJIT (pure Lua module); optionally a `lua` 5.1 interpreter for
+  standalone checks.
+- Neovim >= {{ min_nvim }} for Neovim-side tests and mini.test.
+- Lux (`lx`) for developer/test dependency management and rockspec generation.
+- `mini.nvim` v0.18.0 is a pinned **test-only** Git dependency installed by
+  `lx sync --lua-version 5.1`; it is not shipped to consumers.
+- Optional: `stylua`, `selene`.
+
+## Native workflow (no nvim-forge required)
+
+```bash
+# Install test dependencies (mini.nvim) into the project tree
+lx sync --lua-version 5.1
+
+# Pure Lua 5.1 check (no vim global available)
+lua tests/pure_lua_spec.lua
+
+# Same pure spec executed by Neovim's LuaJIT
+nvim --headless -u NONE -l tests/pure_lua_spec.lua
+
+# Neovim mini.test unit suite
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+
+# Quick Neovim smoke
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+
+# Isolated dev instance
+nvim -l scripts/dev.lua --headless
+
+# Formatting / linting when installed
+stylua --check .
+selene .
+```
+
+Available mini.test suite: `unit` (`scripts/test.lua --suite all` also runs the
+unit suite; there are no integration/ui suites in this template).
+
+## API
+
+```lua
+local lib = require("{{ namespace }}")
+
+lib.version()                                   -- "{{ version }}"
+lib.normalize_text("  Hello   World  ")         -- "Hello   World"
+lib.normalize_text("  Hello   World  ", {
+  collapse_whitespace = true,
+  lower = true,
+})                                              -- "hello world"
+lib.clamp(5, 0, 10)                             -- 5
+lib.chunk({ 1, 2, 3, 4, 5 }, 2)                 -- { {1,2}, {3,4}, {5} }
+```
+
+All functions are deterministic and validate arguments:
+
+- `normalize_text(value, opts?)`: `value` must be a string; `opts` supports only
+  boolean `trim` (default true), `lower` (default false),
+  `collapse_whitespace` (default false). Returns a new string.
+- `clamp(value, minimum, maximum)`: finite numbers only; errors when
+  `minimum > maximum`, NaN or infinity is supplied.
+- `chunk(list, size)`: `list` must be a contiguous array and `size` a positive
+  integer; returns new tables (input/output are not aliased).
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Pure Lua library implementation |
+| `tests/unit/test_library.lua` | mini.test unit tests inside Neovim |
+| `tests/pure_lua_spec.lua` | Standalone Lua 5.1/LuaJIT spec (no `vim` usage) |
+| `tests/smoke.lua` | Neovim smoke assertions |
+| `tests/minimal_init.lua` | Isolated runtimepath + Lux test dependency loader |
+| `scripts/test.lua` | mini.test runner with JSON report |
+| `scripts/dev.lua` | Isolated dev instance launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile (commit `lux.lock`) |
+| `.agents/rules/` | Shared project rules |
+
+## Dependencies and rockspec
+
+Lux owns dependencies:
+
+```bash
+lx add <rock>@<constraint>           # runtime dependency (if any)
+lx sync --lua-version 5.1
+```
+
+- Lua profile `5.1` matches LuaJIT/Neovim ABI.
+- `lux.toml` contains `[build.modules]` and a `[source]` template whose `OWNER`
+  placeholder **must be replaced** with your repository owner before
+  publishing.
+- Generate a rockspec after committing and tagging a release:
+  ```bash
+  git tag v{{ version }}
+  lx generate-rockspec --lua-version 5.1 --version {{ version }}
+  ```
+  Verify package name, source tag/url, `build.modules`, dependencies and that
+  test dependencies are not listed in the runtime rockspec before publishing.
+- Consumer installation: write the module directory into `lua/` on
+  `package.path`/`runtimepath`, or install a built rockspec through a
+  compatible LuaRocks/Lux manager. No Python, uv or nvim-forge is needed at
+  runtime.
+
+## Development rules
+
+- `.agents/rules/architecture.md`
+- `.agents/rules/lua-style.md`
+- `.agents/rules/dependencies.md`
+- `.agents/rules/testing.md`
+- `.agents/rules/debugging.md`
+
+`AGENTS.md` and `CLAUDE.md` point to the same shared rule set.

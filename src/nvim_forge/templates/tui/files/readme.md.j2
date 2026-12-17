@@ -1,0 +1,153 @@
+# {{ project_name }}
+
+{{ template_description }}. Lua namespace: `{{ namespace }}`, user command: `:{{ command_name }}`.
+
+This project is self-contained: it can be developed, tested, debugged and
+consumed with native Neovim and Lux commands only. `nvim-forge` is a one-time
+generator, not a dependency.
+
+## UI stack and dependency policy
+
+- The TUI panel is built on [`morph.nvim`](https://github.com/jrop/morph.nvim)
+  (MIT), pinned to **v0.2.4** as a **runtime Git dependency** in `lux.toml`:
+  ```toml
+  [dependencies.morph-nvim]
+  git = "github:jrop/morph.nvim"
+  version = "v0.2.4"
+  ```
+- Lux 0.55.10 installs it into `.lux/5.1/<hash>-morph-nvim@v0.2.4-1/src` and
+  records the tag/integrity in `lux.lock`. `tests/minimal_init.lua` loads the
+  same tree automatically.
+- **Not on LuaRocks**: `morph.nvim` has no LuaRocks rock and Git dependencies
+  cannot be published to luarocks.org. This template is therefore **Git-only
+  distribution**; do not claim LuaRocks publishability. We do **not** vendor
+  morph.nvim and do **not** use nvelope/nvl.
+- Consumer pin policy: install `jrop/morph.nvim` at the same tag (`v0.2.4`) and
+  this plugin from Git. Upgrades require updating the tag in `lux.toml`,
+  running `lx sync --lua-version 5.1`, re-running tests and explicitly
+  reviewing UI screenshot baselines.
+- `mini.nvim` v0.18.0 is a separate **test-only** pinned Git dependency for
+  `mini.test`; it is not needed by consumers.
+
+### Consumer installation declarations (Git)
+
+`lazy.nvim`:
+
+```lua
+{
+  "OWNER/{{ project_name }}",
+  dependencies = { { "jrop/morph.nvim", tag = "v0.2.4" } },
+  opts = {},
+}
+```
+
+Native `vim.pack` / pack directory: install `jrop/morph.nvim` at tag `v0.2.4`
+into `pack/*/start/` (or `vim.pack.add` pinned to that revision) together with
+this repository. Running `:{{ command_name }}` or `require("{{ namespace }}").open()`
+works without Lua, Lux, Python, uv or nvim-forge at runtime.
+
+## Requirements
+
+- Neovim >= {{ min_nvim }} with LuaJIT (morph.nvim uses modern Neovim APIs and
+  float window titles).
+- Lux (`lx`) for developer dependency sync (runtime `morph-nvim` + test
+  `mini-nvim`).
+- Optional: `stylua`, `selene`.
+
+## Native workflow (no nvim-forge required)
+
+```bash
+# Install morph.nvim (runtime) and mini.nvim (test) into the project tree
+lx sync --lua-version 5.1
+
+# Quick smoke (opens/closes the panel in isolated headless Neovim)
+nvim --headless -u tests/minimal_init.lua -l tests/smoke.lua
+
+# mini.test suites
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite ui
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all
+nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all --report /tmp/{{ namespace }}-report.json
+
+# Explicitly update UI reference screenshot (never automatic on failure)
+NVIM_FORGE_UPDATE_SCREENSHOTS=1 nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite ui
+
+# Isolated dev instance / health / static tooling
+nvim -l scripts/dev.lua --headless
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+stylua --check .
+selene .
+```
+
+Native `scripts/test.lua` exit codes: `0` pass, `1` failure/empty, `2` bad
+args, `3` missing `mini.test` (run `lx sync --lua-version 5.1`).
+
+## Usage
+
+```lua
+require("{{ namespace }}").setup({
+  title = "{{ project_name }}",
+  width = 62,
+  height = 8,
+  initial_count = 0,
+})
+
+require("{{ namespace }}").open()   -- or :{{ command_name }} to toggle
+require("{{ namespace }}").close()
+require("{{ namespace }}").status() -- snapshot including open/count/morph_available
+```
+
+### Panel keys (normal mode, buffer-local keymaps owned by morph)
+
+| Key | Action |
+|---|---|
+| `+` / `<CR>` | increment count and re-render |
+| `-` | decrement count |
+| `r` | reset count to 0 |
+| `q` | close panel via plugin API |
+
+`close()` unmounts the morph renderer (restores buffer-local keymaps and clears
+extmarks), deletes the autocmd group, closes the floating window and deletes
+the scratch buffer. Closing the window externally triggers the same cleanup via
+`WinClosed`. The panel can be reopened repeatedly with no residual state.
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API (`setup`, `open`, `close`, `toggle`, `status`, `show`) |
+| `lua/{{ namespace }}/config.lua` | Defaults and validation |
+| `lua/{{ namespace }}/panel.lua` | morph.nvim component, float window lifecycle, cleanup |
+| `lua/{{ namespace }}/health.lua` | `:checkhealth {{ namespace }}` |
+| `plugin/{{ namespace }}.lua` | Lightweight `:{{ command_name }}` toggle command |
+| `tests/unit/test_config.lua` | Config validation unit tests |
+| `tests/integration/test_panel.lua` | Child Neovim open/keys/update/close/reopen/cleanup |
+| `tests/ui/test_panel_ui.lua` | Real screen text + key change + reference screenshot |
+| `tests/screenshots/panel_ui.txt` | Committed UI reference baseline (`ignore_attr=true`) |
+| `tests/smoke.lua` | Headless open/close smoke |
+| `scripts/test.lua`, `scripts/dev.lua` | Native test runner and isolated dev launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux manifest/lockfile (commit `lux.lock`) |
+| `.agents/rules/` | Shared project rules |
+
+## Dependencies and release
+
+`lux sync --lua-version 5.1` installs `morph-nvim` (runtime) and `mini-nvim`
+(test). Commit `lux.toml` and `lux.lock`; never commit `.lux/`. Rockspec
+generation (`lx generate-rockspec`) is possible after replacing `OWNER` and
+tagging, but the resulting package still depends on a Git source for
+`morph-nvim` and cannot be published to LuaRocks; distribute via Git with the
+pinned dependency declaration above. Consumers never need Python, uv or
+nvim-forge.
+
+## Development rules
+
+- `.agents/rules/architecture.md`
+- `.agents/rules/lua-style.md`
+- `.agents/rules/neovim-api.md`
+- `.agents/rules/dependencies.md`
+- `.agents/rules/testing.md`
+- `.agents/rules/debugging.md`
+
+`AGENTS.md` and `CLAUDE.md` point to the same shared rule set.

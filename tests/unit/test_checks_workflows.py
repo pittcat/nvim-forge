@@ -102,6 +102,9 @@ def _make_project(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (project / "lua" / "demo" / "init.lua").write_text("return {}\n", encoding="utf-8")
+    (project / "lua" / "demo" / "health.lua").write_text(
+        "return { check = function() end }\n", encoding="utf-8"
+    )
     (project / "plugin" / "demo.lua").write_text("-- plugin\n", encoding="utf-8")
     (project / "tests" / "minimal_init.lua").write_text("return 1\n", encoding="utf-8")
     (project / "tests" / "smoke.lua").write_text("io.stdout:write('smoke: ok')\n", encoding="utf-8")

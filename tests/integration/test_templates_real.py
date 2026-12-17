@@ -1,0 +1,704 @@
+"""Real-tool integration tests for library/tui/agent/rpc templates and contracts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nvim_forge.adapters import CommandRunner, LuxAdapter, minimal_env
+from nvim_forge.config import AppConfig, ToolPaths
+from nvim_forge.errors import EXIT_OK
+from nvim_forge.scaffolding.manifest import load_template
+from nvim_forge.scaffolding.mcp import expected_skill_hashes
+from nvim_forge.scaffolding.naming import normalize_names
+from nvim_forge.workflows.checks import run_check
+from nvim_forge.workflows.scaffold import run_new
+from nvim_forge.workflows.test_runner import run_test
+
+pytestmark = pytest.mark.real_tools
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _require(name: str) -> str:
+    found = shutil.which(name)
+    if not found:
+        pytest.skip(f"required real tool not available on PATH: {name}")
+    return found
+
+
+def _optional_stylua() -> str | None:
+    if os.environ.get("NVIM_FORGE_STYLUA"):
+        return os.environ["NVIM_FORGE_STYLUA"]
+    return shutil.which("stylua")
+
+
+@pytest.fixture()
+def tool_paths() -> dict[str, str]:
+    return {
+        "nvim": _require("nvim"),
+        "lx": _require("lx"),
+        "git": _require("git"),
+        "nvim_mcp": _require("nvim-mcp"),
+    }
+
+
+def _config(
+    cwd: Path,
+    tools: dict[str, str],
+    *,
+    extra_env: dict[str, str] | None = None,
+    with_mcp: bool = True,
+) -> AppConfig:
+    env = minimal_env(dict(os.environ))
+    if extra_env:
+        env.update(extra_env)
+    return AppConfig(
+        cwd=cwd,
+        env=env,
+        tools=ToolPaths(
+            nvim=tools["nvim"],
+            lx=tools["lx"],
+            git=tools["git"],
+            nvim_mcp=tools["nvim_mcp"] if with_mcp else None,
+        ),
+    )
+
+
+def _sync(
+    project: Path,
+    tools: dict[str, str],
+    sandbox_root: Path,
+    *,
+    timeout: float = 120.0,
+) -> LuxAdapter:
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+    (sandbox_root / "home").mkdir(exist_ok=True)
+    env = LuxAdapter.sandbox_env(sandbox_root, base=dict(os.environ), include_proxy=False)
+    env["PATH"] = os.pathsep.join([str(Path(tools["lx"]).parent), env.get("PATH", "")])
+    adapter = LuxAdapter(tools["lx"], env=env, timeout=timeout)
+    result = adapter.sync(project)
+    assert result.ok, result.summary()
+    return adapter
+
+
+def _run_smoke(nvim: str, project: Path, cwd: Path) -> None:
+    runner = CommandRunner()
+    result = runner.run(
+        [
+            nvim,
+            "--headless",
+            "-u",
+            str(project / "tests" / "minimal_init.lua"),
+            "-c",
+            f"lua dofile({json.dumps(str(project / 'tests' / 'smoke.lua'), ensure_ascii=False)})",
+            "-c",
+            "qa!",
+        ],
+        cwd=cwd,
+        env=minimal_env(dict(os.environ)),
+        timeout=60,
+    )
+    assert result.ok, result.stdout + result.stderr
+    assert "smoke: ok" in result.stdout + result.stderr
+
+
+def _verify_contract(
+    project: Path,
+    template_id: str,
+    project_name: str,
+    *,
+    mcp_enabled: bool,
+) -> None:
+    manifest = load_template(template_id)
+    names = normalize_names(project_name)
+    for entry in manifest.files:
+        rel = entry.output.replace("{{ namespace }}", names.namespace)
+        path = project / rel
+        assert path.is_file(), rel
+        content = path.read_text(encoding="utf-8")
+        assert content.endswith("\n"), rel
+        assert "\r" not in content, rel
+        assert "{{" not in content and "{%" not in content and "{#" not in content, rel
+        assert str(Path.home()) not in content, rel
+    agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+    claude = (project / "CLAUDE.md").read_text(encoding="utf-8")
+    assert agents == claude
+    for rule in manifest.rules:
+        assert (project / rule).is_file()
+        assert rule in agents
+        assert (project / rule).stat().st_size > 100
+    assert names.namespace in (project / "README.md").read_text(encoding="utf-8")
+    doc_file = project / "doc" / f"{names.namespace}.txt"
+    assert doc_file.is_file()
+    plugin_file = project / names.plugin_file
+    if manifest.features.get("plugin_entry", True):
+        assert plugin_file.is_file()
+        assert names.command_name in plugin_file.read_text(encoding="utf-8")
+    else:
+        assert not plugin_file.exists()
+    assert "mini.test" in (project / "scripts" / "test.lua").read_text(encoding="utf-8")
+
+    if mcp_enabled:
+        claude_cfg = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
+        assert claude_cfg["mcpServers"]["nvim"]["command"] == "nvim-mcp"
+        codex_cfg = (project / ".codex" / "config.toml").read_text(encoding="utf-8")
+        assert 'command = "nvim-mcp"' in codex_cfg
+        assert len(expected_skill_hashes(project / ".agents/skills")) == 33
+        assert len(expected_skill_hashes(project / ".claude/skills")) == 33
+        assert expected_skill_hashes(project / ".agents/skills") == expected_skill_hashes(
+            project / ".claude/skills"
+        )
+        assert not (project / ".agents" / "skills" / "nvim-forge").exists()
+        assert not (project / ".claude" / "skills" / "nvim-forge").exists()
+    else:
+        for path in (
+            project / ".mcp.json",
+            project / ".codex",
+            project / ".agents" / "skills",
+            project / ".claude" / "skills",
+        ):
+            assert not path.exists(), path
+
+
+def _pack_home(tmp_path: Path, name: str = "home") -> Path:
+    home = tmp_path / name
+    (home / ".config").mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def _consumer_env(home: Path, tools: dict[str, str]) -> dict[str, str]:
+    env = minimal_env(dict(os.environ))
+    env.update(
+        {
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "PATH": os.pathsep.join([str(Path(tools["nvim"]).parent), env.get("PATH", "")]),
+        }
+    )
+    return env
+
+
+def _install_into_pack(home: Path, package_name: str, project: Path) -> Path:
+    target = (
+        home / ".local" / "share" / "nvim" / "site" / "pack" / "vendor" / "start" / package_name
+    )
+    target.mkdir(parents=True, exist_ok=True)
+    for rel in ("lua", "plugin", "doc"):
+        source = project / rel
+        if source.is_dir():
+            shutil.copytree(source, target / rel)
+    return target
+
+
+def _run_consumer_script(
+    tools: dict[str, str],
+    home: Path,
+    tmp_path: Path,
+    script: str,
+    *,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    script_path = tmp_path / f"consumer_{hashlib.sha256(script.encode()).hexdigest()[:8]}.lua"
+    script_path.write_text(script, encoding="utf-8")
+    return subprocess.run(
+        [tools["nvim"], "--headless", "-u", "NORC", "-i", "NONE", "-l", str(script_path)],
+        cwd=cwd or tmp_path,
+        env=_consumer_env(home, tools),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def _git(project: Path, tools: dict[str, str], *args: str) -> None:
+    result = CommandRunner().run(
+        [tools["git"], "-C", str(project), *args],
+        env=minimal_env(dict(os.environ)),
+        timeout=30,
+    )
+    assert result.ok, result.stderr
+
+
+def _commit_and_tag(project: Path, tools: dict[str, str], tag: str = "v0.1.0") -> None:
+    _git(project, tools, "add", "-A")
+    _git(
+        project,
+        tools,
+        "-c",
+        "user.name=Forge Test",
+        "-c",
+        "user.email=forge@example.invalid",
+        "commit",
+        "-qm",
+        "test snapshot",
+    )
+    _git(project, tools, "tag", tag)
+
+
+def test_library_template_real_sync_tests_rockspec_and_consumer(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    parent = tmp_path / "库 space" / "projects"
+    parent.mkdir(parents=True)
+    config = _config(tmp_path, tool_paths)
+    created = run_new(config, name="mathlib.nvim", template="library", path=parent)
+    assert created.ok, created.message
+    project = parent / "mathlib.nvim"
+    _verify_contract(project, "library", "mathlib.nvim", mcp_enabled=True)
+
+    adapter = _sync(project, tool_paths, tmp_path / "lux-sandbox-library")
+    lock_path = project / "lux.lock"
+    assert lock_path.is_file()
+    lock_bytes = lock_path.read_bytes()
+    second = adapter.sync(project)
+    assert second.ok, second.summary()
+    assert lock_path.read_bytes() == lock_bytes
+    lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
+    assert "test_dependencies" in lock_data
+    assert "dependencies" not in lock_data or not lock_data["dependencies"].get("rocks")
+
+    lua_interpreter = shutil.which("lua")
+    if lua_interpreter:
+        pure = CommandRunner().run(
+            [lua_interpreter, "tests/pure_lua_spec.lua"],
+            cwd=project,
+            env=minimal_env(dict(os.environ)),
+            timeout=30,
+        )
+        assert pure.ok, pure.stderr
+        assert "pure lua spec: ok" in pure.stdout
+    nvim_pure = CommandRunner().run(
+        [tool_paths["nvim"], "--headless", "-u", "NONE", "-l", "tests/pure_lua_spec.lua"],
+        cwd=project,
+        env=minimal_env(dict(os.environ)),
+        timeout=30,
+    )
+    assert nvim_pure.ok, nvim_pure.stderr
+    assert "pure lua spec: ok" in nvim_pure.stdout
+    _run_smoke(tool_paths["nvim"], project, tmp_path)
+
+    test_config = _config(project, tool_paths)
+    tested = run_test(test_config, suite="all")
+    assert tested.ok, tested.message
+    assert tested.data is not None
+    assert tested.data["state"] == "passed"
+    assert tested.data["counts"]["passed"] == 5
+    assert tested.data["counts"]["total"] == 5
+
+    check = run_check(test_config)
+    assert check.exit_code == EXIT_OK, check.message
+    check_data = check.data or {}
+    assert check_data["counts"]["failed"] == 0
+    required = {tool["status"] for tool in check_data["required_tools"].values()}
+    assert required == {"ok"}
+
+    # Rockspec generation after commit/tag.
+    _commit_and_tag(project, tool_paths)
+    rockspec = adapter.generate_rockspec(project, version="0.1.0", lua_version="5.1")
+    assert rockspec.ok, rockspec.summary()
+    rockspec_files = sorted(project.glob("*.rockspec"))
+    assert len(rockspec_files) == 1
+    rockspec_text = rockspec_files[0].read_text(encoding="utf-8")
+    assert 'rockspec_format = "3.1"' in rockspec_text
+    assert 'package = "mathlib"' in rockspec_text
+    assert 'version = "0.1.0-1"' in rockspec_text
+    assert "https://github.com/OWNER/mathlib/archive/refs/tags/v0.1.0.tar.gz" in rockspec_text
+    assert (
+        'mathlib = "lua/mathlib/init.lua"' in rockspec_text
+        or '["mathlib"] = "lua/mathlib/init.lua"' in rockspec_text
+    )
+    assert "lua>=5.1" in rockspec_text
+    assert "mini-nvim" not in rockspec_text
+    syntax = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "NONE",
+            "-i",
+            "NONE",
+            "-c",
+            "lua local f,e=loadfile("
+            f"{json.dumps(str(rockspec_files[0]), ensure_ascii=False)}); "
+            "if not f then io.stderr:write(e); os.exit(1) end",
+            "-c",
+            "qa!",
+        ],
+        env=minimal_env(dict(os.environ)),
+        timeout=30,
+    )
+    assert syntax.ok, syntax.stderr
+
+    # Consumer path: pure Lua library copied into a clean tree, no Forge/.lux.
+    consumer = tmp_path / "consumer-library"
+    (consumer / "lua").mkdir(parents=True)
+    shutil.copytree(project / "lua" / "mathlib", consumer / "lua" / "mathlib")
+    if lua_interpreter:
+        lua_env = minimal_env(dict(os.environ))
+        lua_env["PATH"] = os.pathsep.join(
+            [str(Path(lua_interpreter).parent), lua_env.get("PATH", "")]
+        )
+        pure_consumer = CommandRunner().run(
+            [
+                lua_interpreter,
+                "-e",
+                (
+                    f"package.path='{consumer}/lua/?.lua;"
+                    f"{consumer}/lua/?/init.lua;'..package.path; "
+                    "local l=require('mathlib'); assert(l.clamp(9,0,5)==5); "
+                    "io.stdout:write('lua-consumer-ok')"
+                ),
+            ],
+            cwd=consumer,
+            env=lua_env,
+            timeout=30,
+        )
+        assert pure_consumer.ok, pure_consumer.stderr
+        assert "lua-consumer-ok" in pure_consumer.stdout
+    nvim_consumer = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "NONE",
+            "-i",
+            "NONE",
+            "--cmd",
+            f"set rtp+={consumer}",
+            "-c",
+            "lua local l=require('mathlib'); "
+            "io.stdout:write('nvim-consumer-'..tostring(l.clamp(99,0,5)))",
+            "-c",
+            "qa!",
+        ],
+        cwd=tmp_path,
+        env=minimal_env(dict(os.environ)),
+        timeout=30,
+    )
+    assert nvim_consumer.ok, nvim_consumer.stderr
+    assert "nvim-consumer-5" in nvim_consumer.stdout
+
+
+def test_tui_template_real_sync_tests_and_git_consumer_pack(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    config = _config(tmp_path, tool_paths)
+    created = run_new(config, name="tuipanel.nvim", template="tui", path=tmp_path)
+    assert created.ok, created.message
+    project = tmp_path / "tuipanel.nvim"
+    _verify_contract(project, "tui", "tuipanel.nvim", mcp_enabled=True)
+    lux_toml = (project / "lux.toml").read_text(encoding="utf-8")
+    assert "github:jrop/morph.nvim" in lux_toml
+    assert 'version = "v0.2.4"' in lux_toml
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    assert "not on LuaRocks" in readme or "Not on LuaRocks" in readme
+    assert "v0.2.4" in readme
+    assert "nvelope" in readme
+
+    adapter = _sync(project, tool_paths, tmp_path / "lux-sandbox-tui")
+    morph_dirs = list((project / ".lux" / "5.1").glob("*-morph-nvim@v0.2.4-1"))
+    assert morph_dirs, "morph-nvim pinned dependency must be installed by lx sync"
+    assert (morph_dirs[0] / "src" / "morph.lua").is_file()
+    lock_data = json.loads((project / "lux.lock").read_text(encoding="utf-8"))
+    runtime_rocks = list(lock_data.get("dependencies", {}).get("rocks", {}).values())
+    assert any(
+        rock["name"] == "morph-nvim" and rock["version"] == "v0.2.4-1" for rock in runtime_rocks
+    )
+    test_rocks = list(lock_data.get("test_dependencies", {}).get("rocks", {}).values())
+    assert any(rock["name"] == "mini-nvim" for rock in test_rocks)
+    lock_bytes = (project / "lux.lock").read_bytes()
+    assert adapter.sync(project).ok
+    assert (project / "lux.lock").read_bytes() == lock_bytes
+
+    test_config = _config(project, tool_paths)
+    baseline = project / "tests" / "screenshots" / "panel_ui.txt"
+    baseline_before = baseline.read_bytes()
+    tested = run_test(test_config, suite="all")
+    assert tested.ok, tested.message
+    assert tested.data is not None
+    assert tested.data["counts"] == {"passed": 7, "failed": 0, "skipped": 0, "total": 7}
+    assert baseline.read_bytes() == baseline_before
+
+    check = run_check(test_config)
+    assert check.exit_code == EXIT_OK, check.message
+
+    # rockspec generation exposes the Git-only morph dependency limitation.
+    _commit_and_tag(project, tool_paths)
+    rockspec = adapter.generate_rockspec(project, version="0.1.0", lua_version="5.1")
+    assert rockspec.ok, rockspec.summary()
+    rockspec_text = sorted(project.glob("*.rockspec"))[0].read_text(encoding="utf-8")
+    assert "morph-nvim==v0.2.4" in rockspec_text
+    assert "tuipanel.panel" in rockspec_text
+    assert "mini-nvim" not in rockspec_text
+
+    # Consumer install: pack/start with plugin + pinned morph.nvim (no .lux/lx/Forge).
+    home = _pack_home(tmp_path, "tui-consumer-home")
+    _install_into_pack(home, "tuipanel", project)
+    morph_target = (
+        home
+        / ".local"
+        / "share"
+        / "nvim"
+        / "site"
+        / "pack"
+        / "vendor"
+        / "start"
+        / "morph.nvim"
+        / "lua"
+    )
+    morph_target.mkdir(parents=True)
+    shutil.copytree(morph_dirs[0] / "src", morph_target, dirs_exist_ok=True)
+    script = """
+local plugin = require("tuipanel")
+assert(vim.api.nvim_get_commands({})["TuipanelStatus"] ~= nil, "command missing")
+plugin.setup({ initial_count = 2, width = 56 })
+local state = plugin.open()
+vim.wait(500, function()
+  if not state.bufnr or not vim.api.nvim_buf_is_valid(state.bufnr) then return false end
+  local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\\n")
+  return text:find("Count: 2", 1, true) ~= nil
+end, 10)
+local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\\n")
+assert(text:find("Count: 2", 1, true) ~= nil, "panel did not render from consumer pack")
+plugin.close()
+assert(not vim.api.nvim_buf_is_valid(state.bufnr), "buffer not cleaned")
+io.stdout:write("CONSUMER_OK")
+io.stdout:flush()
+"""
+    consumer = _run_consumer_script(tool_paths, home, tmp_path, script)
+    assert consumer.returncode == 0, consumer.stdout + consumer.stderr
+    assert "CONSUMER_OK" in consumer.stdout
+
+
+def test_agent_template_real_sync_tests_and_consumer(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    config = _config(tmp_path, tool_paths)
+    created = run_new(config, name="agentbox.nvim", template="agent", path=tmp_path)
+    assert created.ok, created.message
+    project = tmp_path / "agentbox.nvim"
+    _verify_contract(project, "agent", "agentbox.nvim", mcp_enabled=True)
+
+    adapter = _sync(project, tool_paths, tmp_path / "lux-sandbox-agent")
+    lock_data = json.loads((project / "lux.lock").read_text(encoding="utf-8"))
+    assert not lock_data.get("dependencies", {}).get("rocks")
+    assert any(
+        rock["name"] == "mini-nvim"
+        for rock in lock_data.get("test_dependencies", {}).get("rocks", {}).values()
+    )
+    assert (project / "lux.lock").is_file()
+    lock_bytes = (project / "lux.lock").read_bytes()
+    assert adapter.sync(project).ok
+    assert (project / "lux.lock").read_bytes() == lock_bytes
+
+    test_config = _config(project, tool_paths)
+    tested = run_test(test_config, suite="all")
+    assert tested.ok, tested.message
+    assert tested.data is not None
+    assert tested.data["counts"]["total"] == 13
+    assert tested.data["counts"]["failed"] == 0
+    smoke = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "tests/minimal_init.lua",
+            "-l",
+            "tests/smoke.lua",
+        ],
+        cwd=project,
+        env=minimal_env(dict(os.environ)),
+        timeout=60,
+    )
+    assert smoke.ok, smoke.stdout + smoke.stderr
+    assert "smoke: ok" in smoke.stdout + smoke.stderr
+    check = run_check(test_config)
+    assert check.exit_code == EXIT_OK, check.message
+
+    _commit_and_tag(project, tool_paths)
+    rockspec = adapter.generate_rockspec(project, version="0.1.0", lua_version="5.1")
+    assert rockspec.ok, rockspec.summary()
+    rockspec_text = sorted(project.glob("*.rockspec"))[0].read_text(encoding="utf-8")
+    assert "agentbox.transport" in rockspec_text
+    assert "mini-nvim" not in rockspec_text
+
+    home = _pack_home(tmp_path, "agent-consumer-home")
+    _install_into_pack(home, "agentbox", project)
+    script = """
+local agent = require("agentbox")
+local session = agent.new_session({
+  transport = "fixture",
+  chunks = { "ok", "!" },
+  delay_ms = 0,
+  timeout_ms = 500,
+})
+session:start("consumer prompt")
+vim.wait(500, function()
+  return session:state() == "completed" or session:state() == "failed"
+end, 10)
+assert(session:state() == "completed", "consumer session state: " .. session:state())
+assert(session:response() == "ok!", "consumer response mismatch")
+assert(session:close() == true)
+assert(#agent.transports() >= 2)
+io.stdout:write("CONSUMER_OK")
+io.stdout:flush()
+"""
+    consumer = _run_consumer_script(tool_paths, home, tmp_path, script)
+    assert consumer.returncode == 0, consumer.stdout + consumer.stderr
+    assert "CONSUMER_OK" in consumer.stdout
+
+
+def test_rpc_template_real_sync_tests_and_consumer(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    config = _config(tmp_path, tool_paths)
+    created = run_new(config, name="rpcbox.nvim", template="rpc", path=tmp_path)
+    assert created.ok, created.message
+    project = tmp_path / "rpcbox.nvim"
+    _verify_contract(project, "rpc", "rpcbox.nvim", mcp_enabled=True)
+    readme = (project / "README.md").read_text(encoding="utf-8").replace("**", "")
+    assert "not an MCP implementation" in readme
+    assert "No TCP/UDP" in readme or "network port" in readme
+
+    adapter = _sync(project, tool_paths, tmp_path / "lux-sandbox-rpc")
+    lock_data = json.loads((project / "lux.lock").read_text(encoding="utf-8"))
+    assert not lock_data.get("dependencies", {}).get("rocks")
+    assert any(
+        rock["name"] == "mini-nvim"
+        for rock in lock_data.get("test_dependencies", {}).get("rocks", {}).values()
+    )
+    assert adapter.sync(project).ok
+
+    test_config = _config(project, tool_paths)
+    tested = run_test(test_config, suite="all")
+    assert tested.ok, tested.message
+    assert tested.data is not None
+    assert tested.data["counts"]["total"] == 18
+    assert tested.data["counts"]["failed"] == 0
+    smoke = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "tests/minimal_init.lua",
+            "-c",
+            "luafile tests/smoke.lua",
+            "-c",
+            "qa!",
+        ],
+        cwd=project,
+        env=minimal_env(dict(os.environ)),
+        timeout=60,
+    )
+    assert smoke.ok, smoke.stdout + smoke.stderr
+    assert "smoke: ok" in smoke.stdout + smoke.stderr
+    check = run_check(test_config)
+    assert check.exit_code == EXIT_OK, check.message
+
+    _commit_and_tag(project, tool_paths)
+    rockspec = adapter.generate_rockspec(project, version="0.1.0", lua_version="5.1")
+    assert rockspec.ok, rockspec.summary()
+    rockspec_text = sorted(project.glob("*.rockspec"))[0].read_text(encoding="utf-8")
+    assert "rpcbox.framing" in rockspec_text
+    assert "rpcbox.client" in rockspec_text
+    assert "mini-nvim" not in rockspec_text
+
+    home = _pack_home(tmp_path, "rpc-consumer-home")
+    pack_plugin = _install_into_pack(home, "rpcbox", project)
+    mock_script = pack_plugin / "scripts" / "mock_rpc_server.lua"
+    mock_script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(project / "scripts" / "mock_rpc_server.lua", mock_script)
+    script = f"""
+local rpc = require("rpcbox")
+local framing = require("rpcbox.framing")
+local encoded = framing.encode({{ jsonrpc = "2.0", id = 1, method = "ping" }})
+local messages = framing.new_decoder():feed(encoded)
+assert(#messages == 1 and messages[1].method == "ping")
+local client = rpc.new_client({{
+  argv = {{
+    vim.v.progpath, "--headless", "-u", "NONE", "-l",
+    {json.dumps(str(mock_script), ensure_ascii=False)},
+  }},
+  timeout_ms = 1000,
+}})
+local echoed, err = client:request_sync("echo", {{ value = 42 }}, 1000)
+assert(err == nil, "echo error: " .. vim.inspect(err))
+assert(echoed.value == 42)
+local _, shutdown_err = client:shutdown()
+assert(shutdown_err == nil, "shutdown error: " .. vim.inspect(shutdown_err))
+vim.wait(1000, function() return client:is_exited() end, 10)
+io.stdout:write("CONSUMER_OK")
+io.stdout:flush()
+"""
+    consumer = _run_consumer_script(tool_paths, home, tmp_path, script)
+    assert consumer.returncode == 0, consumer.stdout + consumer.stderr
+    assert "CONSUMER_OK" in consumer.stdout
+
+
+def test_all_templates_default_and_no_mcp_generation_contracts(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    parent = tmp_path / "matrix space"
+    parent.mkdir()
+    config = _config(tmp_path, tool_paths)
+    stylua = _optional_stylua()
+    for template_id in ("basic", "library", "tui", "agent", "rpc"):
+        name = f"{template_id}-default.nvim"
+        created = run_new(config, name=name, template=template_id, path=parent)
+        assert created.ok, (template_id, created.message)
+        project = parent / name
+        _verify_contract(project, template_id, name, mcp_enabled=True)
+        if stylua:
+            lua_files = sorted(
+                str(path.relative_to(project))
+                for base in ("lua", "plugin", "tests", "scripts")
+                if (project / base).is_dir()
+                for path in (project / base).rglob("*.lua")
+            )
+            fmt = CommandRunner().run(
+                [stylua, "--check", *lua_files],
+                cwd=project,
+                env=minimal_env(dict(os.environ)),
+                timeout=60,
+            )
+            assert fmt.ok, (template_id, fmt.stdout, fmt.stderr)
+
+        skipped_name = f"{template_id}-nomcp.nvim"
+        skipped = run_new(config, name=skipped_name, template=template_id, path=parent, no_mcp=True)
+        assert skipped.ok, (template_id, skipped.message)
+        assert skipped.data is not None
+        assert skipped.data["mcp"]["enabled"] is False
+        assert "--no-mcp" in skipped.data["mcp"]["note"]
+        skipped_project = parent / skipped_name
+        _verify_contract(skipped_project, template_id, skipped_name, mcp_enabled=False)
+
+    from nvim_forge.workflows.scaffold import run_templates
+
+    catalog = run_templates()
+    assert catalog.data is not None
+    assert sorted(item["id"] for item in catalog.data["templates"]) == [
+        "agent",
+        "basic",
+        "library",
+        "rpc",
+        "tui",
+    ]
+    # Templates do not leak each other's namespaces or generated files.
+    for template_id in ("basic", "library", "tui", "agent", "rpc"):
+        project = parent / f"{template_id}-default.nvim"
+        lua_dirs = [p.name for p in (project / "lua").iterdir() if p.is_dir()]
+        assert len(lua_dirs) == 1
+        names = normalize_names(f"{template_id}-default.nvim")
+        assert lua_dirs == [names.namespace]
+        assert not (project / ".lux").exists()
