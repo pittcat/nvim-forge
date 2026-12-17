@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nvim_forge.adapters import GitAdapter, minimal_env
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EXIT_BUILD,
@@ -20,6 +21,7 @@ from nvim_forge.workflows.build import (
     PACKAGE_RE,
     VERSION_RE,
     load_artifacts_manifest,
+    resolve_existing_release_tag,
 )
 from nvim_forge.workflows.isolated_env import find_project_root
 
@@ -187,13 +189,33 @@ def _verify_artifacts(
     return verified, manifest, None
 
 
+def _resolve_publish_tag(config: AppConfig, root: Path, version: str) -> tuple[str, bool]:
+    git = config.tools.git
+    if git:
+        adapter = GitAdapter(git, env=minimal_env(config.env))
+        if adapter.is_available() and adapter.is_repo(root):
+            return resolve_existing_release_tag(adapter, root, version)
+    return f"v{version}", False
+
+
 def _planned_commands(
     context: _PublishContext,
     selected_targets: list[str],
     artifacts: list[dict[str, Any]],
     manifest: dict[str, Any] | None,
+    *,
+    tag: str,
+    tag_exists: bool,
 ) -> list[dict[str, Any]]:
     commands: list[dict[str, Any]] = []
+    if not artifacts and not tag_exists:
+        commands.append(
+            {
+                "target": "git",
+                "argv": ["git", "tag", tag],
+                "description": "create the release tag at HEAD before building",
+            }
+        )
     if not artifacts:
         commands.append(
             {
@@ -203,19 +225,20 @@ def _planned_commands(
             }
         )
     if "git" in selected_targets:
-        commands.extend(
-            [
+        if artifacts and not tag_exists:
+            commands.append(
                 {
                     "target": "git",
-                    "argv": ["git", "tag", f"v{context.version}"],
-                    "description": "tag the release commit (skip if the tag already exists)",
-                },
-                {
-                    "target": "git",
-                    "argv": ["git", "push", "origin", f"v{context.version}"],
-                    "description": "push the release tag (manual step; never run by dry-run)",
-                },
-            ]
+                    "argv": ["git", "tag", tag],
+                    "description": "create the release tag at HEAD",
+                }
+            )
+        commands.append(
+            {
+                "target": "git",
+                "argv": ["git", "push", "origin", tag],
+                "description": "push the release tag (manual step; never run by dry-run)",
+            }
         )
     if "luarocks" in selected_targets:
         rockspec = f"dist/{context.package}-{context.version}-1.rockspec"
@@ -310,12 +333,17 @@ def run_publish(
                 "restrictions": context.restrictions,
             },
         )
-    commands = _planned_commands(context, selected, artifacts, manifest)
+    tag, tag_exists = _resolve_publish_tag(config, root, context.version)
+    commands = _planned_commands(
+        context, selected, artifacts, manifest, tag=tag, tag_exists=tag_exists
+    )
     data: dict[str, Any] = {
         "mode": mode,
         "project_root": str(root),
         "package": context.package,
         "version": context.version,
+        "release_tag": tag,
+        "release_tag_exists": tag_exists,
         "targets": targets,
         "commands": commands,
         "artifacts": artifacts,

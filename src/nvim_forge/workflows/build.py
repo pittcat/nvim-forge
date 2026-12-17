@@ -54,6 +54,19 @@ class _BuildStop(Exception):
         self.exit_code = exit_code
 
 
+def release_tag_candidates(version: str) -> list[str]:
+    return [f"v{version}", str(version)]
+
+
+def resolve_existing_release_tag(adapter: Any, root: Path, version: str) -> tuple[str, bool]:
+    """Return (tag_name, exists), preferring vX.Y.Z then X.Y.Z."""
+    candidates = release_tag_candidates(version)
+    for candidate in candidates:
+        if adapter.tag_exists(root, candidate):
+            return candidate, True
+    return candidates[0], False
+
+
 @dataclass
 class _BuildRun:
     config: AppConfig
@@ -455,7 +468,7 @@ class _BuildRun:
                 "git work tree has uncommitted changes; the release artifact is built from "
                 "the current working tree, not exactly the tagged commit",
             )
-        candidates = [f"v{self.version}", str(self.version)]
+        candidates = release_tag_candidates(self.version)
         for candidate in candidates:
             if adapter.tag_exists(self.root, candidate):
                 tag_commit = adapter.tag_commit(self.root, candidate, env=probe_env)

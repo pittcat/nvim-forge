@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 
+from nvim_forge.adapters import CommandRunner, minimal_env
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_BUILD, EXIT_OK, EXIT_USAGE, UsageError
 from nvim_forge.workflows.build import (
@@ -197,7 +199,9 @@ def test_publish_missing_artifacts_plans_build_and_blocks_execute(tmp_path: Path
     assert dry.ok, dry.message
     assert dry.data is not None
     assert dry.data["artifacts"] == []
-    assert dry.data["commands"][0]["target"] == "build"
+    assert dry.data["commands"][0]["target"] == "git"
+    assert dry.data["commands"][0]["argv"] == ["git", "tag", "v0.1.0"]
+    assert dry.data["commands"][1]["target"] == "build"
     assert any(d.code == "artifacts_missing" for d in dry.diagnostics)
     assert _snapshot(tmp_path) == before
 
@@ -242,6 +246,56 @@ def test_publish_rejects_conflicting_flags_and_unknown_target(tmp_path: Path) ->
         run_publish(_config(tmp_path), version="not-a-version")
     with pytest.raises(UsageError):
         run_publish(_config(tmp_path / "missing"))
+
+
+def test_publish_reuses_existing_unprefixed_tag_and_orders_tag_before_build(
+    tmp_path: Path,
+) -> None:
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git executable not available")
+    _make_project(tmp_path, with_artifacts=False)
+    runner = CommandRunner()
+    env = minimal_env(dict(os.environ))
+    for args in (
+        ["init", "-q"],
+        ["add", "-A"],
+        [
+            "-c",
+            "user.name=Forge Test",
+            "-c",
+            "user.email=forge@example.invalid",
+            "commit",
+            "-qm",
+            "snapshot",
+        ],
+        ["tag", "0.1.0"],
+    ):
+        result = runner.run([git, *args], cwd=tmp_path, env=env, timeout=30)
+        assert result.ok, result.stderr
+    config = AppConfig(
+        cwd=tmp_path,
+        env=env,
+        tools=ToolPaths(git=git),
+    )
+    result = run_publish(config, target="git")
+    assert result.ok, result.message
+    assert result.data is not None
+    assert result.data["release_tag"] == "0.1.0"
+    assert result.data["release_tag_exists"] is True
+    commands = result.data["commands"]
+    assert commands[0]["target"] == "build"
+    assert ["git", "push", "origin", "0.1.0"] in [item["argv"] for item in commands]
+    assert not any(item["argv"] == ["git", "tag", "0.1.0"] for item in commands)
+
+    _make_manifest(tmp_path, "0.1.0")
+    result2 = run_publish(config, target="git")
+    assert result2.ok, result2.message
+    assert result2.data is not None
+    assert result2.data["release_tag"] == "0.1.0"
+    assert [item["argv"] for item in result2.data["commands"]] == [
+        ["git", "push", "origin", "0.1.0"]
+    ]
 
 
 def test_load_artifacts_manifest_handles_bad_schema(tmp_path: Path) -> None:
