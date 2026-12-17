@@ -573,3 +573,25 @@ def test_user_config_dirs_unchanged_by_generation(
     assert run_init(config, path=tmp_path / "homecheck.nvim").ok
     after = {str(path): _snapshot(path) if path.exists() else None for path in watched}
     assert after == before
+
+
+def test_new_permission_denied_parent_reports_clean_error(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    import os
+
+    if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        pytest.skip("POSIX non-root permission test")
+    parent = tmp_path / "readonly"
+    parent.mkdir()
+    parent.chmod(0o500)
+    before = _snapshot(parent)
+    try:
+        config = _config(tmp_path, tool_paths)
+        with pytest.raises(PathSafetyError) as excinfo:
+            run_new(config, name="blocked.nvim", path=parent, no_mcp=True)
+        assert excinfo.value.code == "target_not_writable"
+        assert _snapshot(parent) == before
+        assert list(parent.iterdir()) == []
+    finally:
+        parent.chmod(0o700)

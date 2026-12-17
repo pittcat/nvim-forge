@@ -124,9 +124,12 @@ session when needed (lazy `require`).
 
 No runtime Lua dependencies; consumers install via Git/pack or a built
 rockspec (no Python/uv/Forge needed). Replace `OWNER` in the `lux.toml`
-`[source]` placeholder, commit, tag `v{{ version }}`, then run
+`[source]` placeholder, commit and run `git tag v{{ version }}`, then run
 `lx generate-rockspec --lua-version 5.1 --version {{ version }}` and verify
-modules/dependencies. Test dependencies (mini.nvim) are never shipped.
+modules/dependencies. Local consumption can be verified without Forge with
+`lx install-rockspec --lua-version 5.1 --tree <tree> <rockspec>` (using a
+reachable source URL or local `file://` archive) and loading modules from
+`lx path lua --tree <tree>`. Test dependencies (mini.nvim) are never shipped.
 
 ## Development rules
 

@@ -164,7 +164,20 @@ def run_new(
             message=_new_summary(names, target, file_entries, True),
         )
 
-    staging = Path(tempfile.mkdtemp(prefix=".nvim-forge-", dir=target.parent))
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=".nvim-forge-", dir=target.parent))
+    except PermissionError as exc:
+        raise PathSafetyError(
+            f"target parent directory is not writable: {target.parent}",
+            code="target_not_writable",
+            hint="Check directory permissions or choose another --path directory.",
+        ) from exc
+    except OSError as exc:
+        raise PathSafetyError(
+            f"cannot prepare a staging directory in {target.parent}: {exc.strerror or exc}",
+            code="target_not_writable",
+            hint="Check directory permissions and free space, or choose another --path.",
+        ) from exc
     moved = False
     try:
         _write_rendered_files(staging, rendered)

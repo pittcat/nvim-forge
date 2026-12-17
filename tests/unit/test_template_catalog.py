@@ -135,3 +135,19 @@ def test_manifest_public_json_serializable() -> None:
     result = run_templates()
     payload = json.dumps(result.data, ensure_ascii=False)
     assert len(payload) > 100
+
+
+def test_readmes_document_native_release_steps_without_forge() -> None:
+    for template_id in TEMPLATE_IDS:
+        manifest = load_template(template_id)
+        rendered = render_project(manifest, normalize_names(f"demo-{template_id}.nvim"))
+        text = {item.path: item.content for item in rendered.files}["README.md"]
+        assert "generate-rockspec" in text
+        assert "lsx " not in text
+        assert "git tag" in text
+        if template_id == "tui":
+            assert "Git-only" in text
+            assert "LuaRocks" in text
+            assert "lx install-rockspec" not in text
+        else:
+            assert "lx install-rockspec" in text

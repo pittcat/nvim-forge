@@ -133,13 +133,14 @@ the scratch buffer. Closing the window externally triggers the same cleanup via
 
 ## Dependencies and release
 
-`lux sync --lua-version 5.1` installs `morph-nvim` (runtime) and `mini-nvim`
-(test). Commit `lux.toml` and `lux.lock`; never commit `.lux/`. Rockspec
-generation (`lx generate-rockspec`) is possible after replacing `OWNER` and
-tagging, but the resulting package still depends on a Git source for
-`morph-nvim` and cannot be published to LuaRocks; distribute via Git with the
-pinned dependency declaration above. Consumers never need Python, uv or
-nvim-forge.
+`lx sync --lua-version 5.1` installs `morph-nvim` (runtime) and `mini-nvim`
+(test). Commit `lux.toml` and `lux.lock`; never commit `.lux/`. Release without
+nvim-forge: commit, `git tag v{{ version }}`, push the repository/tag, and point
+consumers at the pinned Git declarations above. Rockspec generation
+(`lx generate-rockspec --lua-version 5.1 --version {{ version }}`) is possible
+after replacing `OWNER` and tagging, but the resulting package still depends on
+a Git source for `morph-nvim` and cannot be published to LuaRocks; do not
+upload it. Consumers never need Python, uv or nvim-forge.
 
 ## Development rules
 

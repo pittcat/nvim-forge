@@ -573,6 +573,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except typer.Abort:
         print("Aborted!", file=sys.stderr)
         return EXIT_ERROR
+    except PermissionError as exc:
+        location = f": {exc.filename}" if exc.filename else ""
+        output.emit_error(
+            command,
+            UsageError(
+                f"permission denied{location}",
+                code="permission_denied",
+                hint="Check filesystem permissions or choose a writable target directory.",
+            ),
+        )
+        return EXIT_USAGE
     except Exception as exc:  # pragma: no cover - defensive boundary
         if verbose:
             traceback.print_exc(file=sys.stderr)

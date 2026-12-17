@@ -106,10 +106,11 @@ lx sync --lua-version 5.1
   ```
   Verify package name, source tag/url, `build.modules`, dependencies and that
   test dependencies are not listed in the runtime rockspec before publishing.
-- Consumer installation: write the module directory into `lua/` on
-  `package.path`/`runtimepath`, or install a built rockspec through a
-  compatible LuaRocks/Lux manager. No Python, uv or nvim-forge is needed at
-  runtime.
+- Local consumption without Forge: `lx install-rockspec --lua-version 5.1 --tree <tree> <rockspec>`
+  (after pushing the tag or using a local `file://` archive), then require the
+  module with the paths from `lx path lua --tree <tree>`, or copy
+  `lua/{{ namespace }}/` onto `package.path`/`runtimepath`. No Python, uv or
+  nvim-forge is needed at runtime.
 
 ## Development rules
 

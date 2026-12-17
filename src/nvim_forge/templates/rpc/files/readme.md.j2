@@ -134,11 +134,14 @@ mini.test.
 
 ## Dependencies and release
 
-`lsx sync --lua-version 5.1` installs test dependencies into `.lux/`; commit
+`lx sync --lua-version 5.1` installs test dependencies into `.lux/`; commit
 `lux.lock`, never `.lux/`. Replace `OWNER` in the `lux.toml` `[source]`
-placeholder, commit, tag `v{{ version }}`, then run
+placeholder, commit and run `git tag v{{ version }}`, then run
 `lx generate-rockspec --lua-version 5.1 --version {{ version }}` and inspect
-package/modules/dependencies. Consumer installation is via Git/pack or a built
+package/modules/dependencies. Local consumption can be verified without Forge
+with `lx install-rockspec --lua-version 5.1 --tree <tree> <rockspec>` (using a
+reachable source URL or local `file://` archive) and loading modules from
+`lx path lua --tree <tree>`. Consumer installation is via Git/pack or a built
 rockspec (no runtime Lua dependencies); consumers need neither Python/uv nor
 nvim-forge.
 
