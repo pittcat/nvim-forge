@@ -63,6 +63,32 @@ Generated projects contain `AGENTS.md` + `CLAUDE.md` pointing to the same
 native tests (`tests/smoke.lua`), `scripts/dev.lua`, `doc/`, `lux.toml` and
 rules — no Python/uv/Forge runtime requirement for plugin consumers.
 
+## Project workflows
+
+Run inside a generated project directory (all commands use an isolated
+HOME/XDG/temp/RPC sandbox and never read user Neovim config):
+
+```bash
+uv run nvim-forge dev [--headless] [--keep-env]
+uv run nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
+uv run nvim-forge check [--json]
+uv run nvim-forge fmt [--check]
+uv run nvim-forge docs [--check]
+uv run nvim-forge build [--json]
+```
+
+- `test` runs the generated project's native `scripts/test.lua` (mini.test,
+  pinned as a Lux Git test dependency), writes `nvim-forge.test/v1` JSON
+  reports, exits 4 on failures/timeouts/empty reports, and kills child process
+  trees on timeout.
+- `check` runs static config/Lua syntax/health checks; missing optional tools
+  are warnings, missing required tools exit 3.
+- `docs` generates/validates `doc/tags` and `:help` resolution without writing
+  in `--check` mode.
+- Every workflow has a native equivalent documented in the generated
+  `README.md` and `.agents/rules/` (see [docs/testing.md](docs/testing.md)).
+- Test architecture decision: [ADR-003](docs/adr/ADR-003-mini-test-dependency.md).
+
 ## CLI contract
 
 ```text

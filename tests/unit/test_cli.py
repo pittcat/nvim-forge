@@ -53,12 +53,6 @@ def test_unknown_command_is_usage_error(capsys) -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["dev", "--headless"],
-        ["test"],
-        ["check"],
-        ["fmt", "--check"],
-        ["docs"],
-        ["build"],
         ["publish"],
         ["skill", "list"],
         ["skill", "show", "nvim-forge"],
@@ -74,11 +68,11 @@ def test_unimplemented_commands_fail_loudly(capsys, argv: list[str]) -> None:
 
 
 def test_unimplemented_json_error_envelope(capsys) -> None:
-    code, out, err = _capture(capsys, ["test", "--json"])
+    code, out, err = _capture(capsys, ["publish", "--json"])
     assert code == EXIT_ERROR
     payload = json.loads(out)
     assert payload["schema_version"] == "nvim-forge/v1"
-    assert payload["command"] == "test"
+    assert payload["command"] == "publish"
     assert payload["status"] == "error"
     assert payload["data"] is None
     assert payload["error"]["code"] == "not_implemented"
@@ -97,7 +91,7 @@ def test_usage_error_json_envelope(capsys) -> None:
 def test_error_does_not_leak_environment_secret(capsys, monkeypatch) -> None:
     secret = "SUPER_SECRET_TOKEN_12345"
     monkeypatch.setenv("SECRET_API_TOKEN", secret)
-    code, out, err = _capture(capsys, ["test", "--json"])
+    code, out, err = _capture(capsys, ["publish", "--json"])
     assert code != 0
     assert secret not in out
     assert secret not in err

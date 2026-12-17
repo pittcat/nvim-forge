@@ -256,11 +256,15 @@ def dev_command(
 ) -> None:
     """Launch an isolated Neovim development instance for the current project."""
 
-    def action() -> Result[Any]:
-        _not_implemented("dev", "Phase 04")
-        return Result()
+    from nvim_forge.workflows.dev import run_dev
 
-    _ = (headless, keep_env)
+    def action() -> Result[Any]:
+        return run_dev(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            headless=headless,
+            keep_env=keep_env,
+        )
+
     _run("dev", False, action)
 
 
@@ -276,11 +280,15 @@ def test_command(
 ) -> None:
     """Run the selected real test suites for the current project."""
 
-    def action() -> Result[Any]:
-        _not_implemented("test", "Phase 04")
-        return Result()
+    from nvim_forge.workflows.test_runner import run_test
 
-    _ = (suite, keep_artifacts)
+    def action() -> Result[Any]:
+        return run_test(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            suite=suite,
+            keep_artifacts=keep_artifacts,
+        )
+
     _run("test", as_json, action)
 
 
@@ -290,9 +298,10 @@ def check_command(
 ) -> None:
     """Run static checks and health checks for the current project."""
 
+    from nvim_forge.workflows.checks import run_check
+
     def action() -> Result[Any]:
-        _not_implemented("check", "Phase 04")
-        return Result()
+        return run_check(AppConfig.from_environment(cwd=Path.cwd()))
 
     _run("check", as_json, action)
 
@@ -305,11 +314,11 @@ def fmt_command(
 ) -> None:
     """Format project Lua files (or check formatting with --check)."""
 
-    def action() -> Result[Any]:
-        _not_implemented("fmt", "Phase 04")
-        return Result()
+    from nvim_forge.workflows.checks import run_fmt
 
-    _ = check
+    def action() -> Result[Any]:
+        return run_fmt(AppConfig.from_environment(cwd=Path.cwd()), check=check)
+
     _run("fmt", False, action)
 
 
@@ -321,11 +330,11 @@ def docs_command(
 ) -> None:
     """Generate or validate Neovim help documentation."""
 
-    def action() -> Result[Any]:
-        _not_implemented("docs", "Phase 04")
-        return Result()
+    from nvim_forge.workflows.checks import run_docs
 
-    _ = check
+    def action() -> Result[Any]:
+        return run_docs(AppConfig.from_environment(cwd=Path.cwd()), check=check)
+
     _run("docs", False, action)
 
 
@@ -335,9 +344,10 @@ def build_command(
 ) -> None:
     """Build local plugin artifacts and an artifact manifest into dist/."""
 
+    from nvim_forge.workflows.build import run_build
+
     def action() -> Result[Any]:
-        _not_implemented("build", "Phase 07")
-        return Result()
+        return run_build(AppConfig.from_environment(cwd=Path.cwd()))
 
     _run("build", as_json, action)
 
@@ -467,7 +477,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = _detect_command(args)
     output = Output(json_mode=json_mode)
     try:
-        app(args=args, prog_name="nvim-forge", standalone_mode=False)
+        exit_code = app(args=args, prog_name="nvim-forge", standalone_mode=False)
+        if isinstance(exit_code, int):
+            return exit_code
         return EXIT_OK
     except typer.Exit as exc:
         return int(getattr(exc, "exit_code", EXIT_OK))

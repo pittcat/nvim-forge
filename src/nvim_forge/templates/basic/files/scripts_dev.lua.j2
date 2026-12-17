@@ -36,10 +36,7 @@ while index <= #argv do
 end
 
 local tmpdir = vim.env.TMPDIR or vim.env.TEMP or vim.env.TMP or "/tmp"
-local sandbox = vim.fs.joinpath(
-  tmpdir,
-  ("nvim-forge-dev-%d-%d"):format(vim.fn.getpid(), os.time())
-)
+local sandbox = vim.fs.joinpath(tmpdir, ("nvim-forge-dev-%d-%d"):format(vim.fn.getpid(), os.time()))
 local home = vim.fs.joinpath(sandbox, "home")
 vim.fn.mkdir(vim.fs.joinpath(home, ".config"), "p")
 vim.fn.mkdir(vim.fs.joinpath(home, ".local", "share"), "p")
@@ -57,7 +54,8 @@ local env = {
   LANG = vim.env.LANG or "C.UTF-8",
   NO_COLOR = vim.env.NO_COLOR or "",
 }
-local proxy_keys = { "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy" }
+local proxy_keys =
+  { "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy" }
 for _, key in ipairs(proxy_keys) do
   if vim.env[key] and vim.env[key] ~= "" then
     env[key] = vim.env[key]

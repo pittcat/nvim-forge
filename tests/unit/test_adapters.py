@@ -39,6 +39,7 @@ class RecordingRunner(CommandRunner):
         stdout_stream: TextIO | None = None,
         stderr_stream: TextIO | None = None,
         stdin_text: str | None = None,
+        inherit_stdio: bool = False,
     ) -> CommandResult:
         kwargs: dict[str, object] = {
             "cwd": cwd,
@@ -46,6 +47,7 @@ class RecordingRunner(CommandRunner):
             "timeout": timeout,
             "stream": stream,
             "stdin_text": stdin_text,
+            "inherit_stdio": inherit_stdio,
         }
         self.calls.append(([str(a) for a in argv], kwargs))
         if self.results:

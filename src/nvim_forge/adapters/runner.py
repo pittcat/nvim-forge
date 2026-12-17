@@ -44,6 +44,7 @@ SAFE_ENV_KEYS = (
     "https_proxy",
     "all_proxy",
     "no_proxy",
+    "NVIM_FORGE_UPDATE_SCREENSHOTS",
 )
 
 
@@ -126,6 +127,7 @@ class CommandRunner:
         stdout_stream: TextIO | None = None,
         stderr_stream: TextIO | None = None,
         stdin_text: str | None = None,
+        inherit_stdio: bool = False,
     ) -> CommandResult:
         """Run ``argv`` and return a structured result.
 
@@ -163,17 +165,26 @@ class CommandRunner:
             "args": args,
             "cwd": str(Path(cwd)) if cwd is not None else None,
             "env": full_env,
-            "stdin": subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
             "text": True,
             "encoding": "utf-8",
             "errors": "replace",
         }
+        if inherit_stdio:
+            popen_kwargs["stdin"] = None
+            popen_kwargs["stdout"] = None
+            popen_kwargs["stderr"] = None
+        else:
+            popen_kwargs["stdin"] = (
+                subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL
+            )
         if os.name == "nt":  # pragma: no cover - Windows branch
             popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             popen_kwargs["start_new_session"] = True
 
-        if stream:
+        if inherit_stdio:
+            pass
+        elif stream:
             popen_kwargs["stdout"] = stdout_stream if stdout_stream is not None else sys.stdout
             popen_kwargs["stderr"] = stderr_stream if stderr_stream is not None else sys.stderr
         else:

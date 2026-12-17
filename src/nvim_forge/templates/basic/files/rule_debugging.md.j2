@@ -5,31 +5,43 @@
 ```bash
 # Confirm plugin load and command registration without user config
 nvim --headless -u tests/minimal_init.lua \
-  -c "lua print(vim.inspect(vim.api.nvim_get_commands({})))" -c "qa!"
+  -c "lua io.stdout:write(vim.inspect(vim.api.nvim_get_commands({})))" -c "qa!"
+
+# Load test dependencies (mini.test) if not yet synced
+lx sync --lua-version 5.1
 ```
 
 - Never diagnose against the user's real `init.lua`; use
-  `tests/minimal_init.lua` or `scripts/dev.lua` (isolated HOME/XDG).
+  `tests/minimal_init.lua` or `scripts/dev.lua` (isolated HOME/XDG and RPC
+  socket).
 - Check `:messages`, `vim.api.nvim_get_commands({})`, `:scriptnames` /
   `vim.opt.runtimepath:get()`, and where a module was loaded from:
   ```lua
   print(package.searchpath("{{ namespace }}", package.path))
   ```
-- Reproduce the failing behavior with a small Lua assertion under
-  `nvim --headless` before changing code.
+- `tests/minimal_init.lua` prepends Lux dependency patterns from `.lux/` and
+  skips the installed copy of this project, so source edits take effect.
 
-## 2. Fix and verify
+## 2. Reproduce with tests, fix, and verify
 
-1. Write/adjust a failing assertion first (smoke test or targeted headless
-   script) and record the actual failure output.
+1. Reproduce with the real test runner and record the failure:
+   ```bash
+   nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+   nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+   nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite ui
+   ```
+   Add or adjust a failing test first; runner report JSON (`--report`) and
+   non-zero exit codes are locatable evidence.
 2. Make the smallest fix consistent with `.agents/rules/architecture.md` and
    `.agents/rules/lua-style.md`.
-3. Re-run the exact failing command plus the full smoke suite:
+3. Re-run the exact failing suite and the full suite:
+   `nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all`
+4. For intentional UI changes, regenerate the baseline only explicitly:
    ```bash
-   nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+   NVIM_FORGE_UPDATE_SCREENSHOTS=1 nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite ui
    ```
-4. Clean up any temporary buffers/windows/autocmds/processes and confirm no
-   Neovim instance or temp dir is left behind.
+5. Confirm no Neovim child instance, RPC socket, or temporary directory is left
+   behind (test hooks stop child processes; isolated envs clean up).
 
 ## 3. MCP sandbox debugging (when nvim-mcp is configured)
 
@@ -51,5 +63,5 @@ skill). Client trust and MCP tool availability must be confirmed in the client.
 5. Always `destroy` the experiment and verify cleanup, including on timeout or
    failure. Never send experiment code to a working instance.
 
-If MCP is unavailable, fall back to the native headless and assertion workflow
+If MCP is unavailable, fall back to the native headless/test-runner workflow
 above and record that MCP verification was not performed.

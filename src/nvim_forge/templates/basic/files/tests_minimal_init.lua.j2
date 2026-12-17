@@ -1,5 +1,6 @@
--- Isolated test init: resolves the project root from this file's path and
--- never reads user configuration (use with `nvim --headless -u tests/minimal_init.lua`).
+-- Isolated test init: resolves the project root from this file's path, loads
+-- Lux-managed dependencies from the project tree and never reads user config.
+-- Usage: nvim --headless -u tests/minimal_init.lua ...
 local source = debug.getinfo(1, "S").source
 if source:sub(1, 1) == "@" then
   source = source:sub(2)
@@ -11,6 +12,87 @@ vim.opt.swapfile = false
 vim.opt.shadafile = "NONE"
 vim.g.mapleader = " "
 
--- Neovim loads plugin/*.lua from runtimepath after this init file is processed.
--- Keep the returned root for scripts that load this file via dofile().
+-- Determine the project's own package name so the installed snapshot inside
+-- .lux/ never shadows the live source tree.
+local package_name = nil
+local lux_manifest = io.open(vim.fs.joinpath(root, "lux.toml"), "r")
+if lux_manifest then
+  for line in lux_manifest:lines() do
+    local name = line:match('^%s*package%s*=%s*"([^"]+)"')
+    if name then
+      package_name = name
+      break
+    end
+  end
+  lux_manifest:close()
+end
+
+local lua_patterns = {}
+local c_patterns = {}
+local function add_entries(base)
+  if vim.fn.isdirectory(base) ~= 1 then
+    return
+  end
+  local names = vim.fn.readdir(base)
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local skip = package_name ~= nil and name:find("-" .. package_name .. "@", 1, true) ~= nil
+    local entry = vim.fs.joinpath(base, name)
+    if not skip and vim.fn.isdirectory(entry) == 1 then
+      local src = vim.fs.joinpath(entry, "src")
+      if vim.fn.isdirectory(src) == 1 then
+        lua_patterns[#lua_patterns + 1] = src .. "/?.lua"
+        lua_patterns[#lua_patterns + 1] = src .. "/?/init.lua"
+      end
+      local lib = vim.fs.joinpath(entry, "lib")
+      if vim.fn.isdirectory(lib) == 1 then
+        c_patterns[#c_patterns + 1] = lib .. "/?.so"
+        c_patterns[#c_patterns + 1] = lib .. "/?.dll"
+      end
+    end
+  end
+end
+
+local lux_root = vim.fs.joinpath(root, ".lux")
+if vim.fn.isdirectory(lux_root) == 1 then
+  local profiles = vim.fn.readdir(lux_root)
+  table.sort(profiles)
+  for _, profile in ipairs(profiles) do
+    local profile_dir = vim.fs.joinpath(lux_root, profile)
+    if vim.fn.isdirectory(profile_dir) == 1 then
+      add_entries(profile_dir)
+      for _, group in ipairs({ "test_dependencies", "build_dependencies" }) do
+        local group_dir = vim.fs.joinpath(profile_dir, group)
+        if vim.fn.isdirectory(group_dir) == 1 then
+          local children = vim.fn.readdir(group_dir)
+          table.sort(children)
+          for _, child in ipairs(children) do
+            local child_path = vim.fs.joinpath(group_dir, child)
+            if vim.fn.isdirectory(child_path) == 1 then
+              if child:match("^%d") or child == "jit" or child == "jit52" then
+                add_entries(child_path)
+              else
+                add_entries(group_dir)
+                break
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+if #lua_patterns > 0 then
+  package.path = table.concat(lua_patterns, ";") .. ";" .. package.path
+end
+if #c_patterns > 0 then
+  package.cpath = table.concat(c_patterns, ";") .. ";" .. package.cpath
+end
+
+-- Explicitly load plugin entries so tests also work when Neovim is started
+-- with --clean (which implies --noplugin, as mini.test child processes do).
+vim.cmd("runtime! plugin/*.lua")
+
+-- Return the resolved root for scripts that load this file via dofile().
 return root

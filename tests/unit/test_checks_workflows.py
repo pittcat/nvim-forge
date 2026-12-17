@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from nvim_forge.config import AppConfig, ToolPaths
+from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_ERROR, EnvironmentProblemError
+from nvim_forge.workflows.checks import run_check, run_fmt
+
+
+def _write_exec(path: Path, body: str) -> Path:
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+PROBE_JSON = {
+    "version": {"major": 0, "minor": 11, "patch": 0, "prerelease": "", "build": ""},
+    "jit": "LuaJIT 2.1.1700000000",
+    "lua_version": "Lua 5.1",
+    "api_level": 13,
+    "has_uv": True,
+    "has_0_10": True,
+    "has_0_9": True,
+    "has_unix": True,
+    "has_win32": False,
+    "cpath": "./?.so",
+}
+
+
+def _fake_nvim(path: Path, *, syntax_fail: bool = False) -> Path:
+    return _write_exec(
+        path,
+        f"""
+import json, sys
+joined = " ".join(sys.argv[1:])
+if "--version" in sys.argv:
+    print("NVIM v0.11.0")
+    print("LuaJIT 2.1.1700000000")
+elif "loadfile(f)" in joined:
+    if {syntax_fail!r}:
+        sys.stderr.write("bad.lua: syntax error")
+        sys.exit(1)
+    sys.stdout.write("OK")
+elif "vim.json.encode(info)" in joined:
+    print(json.dumps({PROBE_JSON!r}))
+elif "health" in joined and "mod.check" in joined:
+    sys.stdout.write("health: ok")
+else:
+    print("OK")
+""",
+    )
+
+
+def _fake_lx(path: Path) -> Path:
+    return _write_exec(path, 'print("lux-cli 0.55.10")\n')
+
+
+def _fake_stylua(path: Path, *, exit_code: int = 0) -> Path:
+    record = path.with_suffix(".args.json")
+    return _write_exec(
+        path,
+        f"""
+import json, sys
+if "--version" in sys.argv:
+    print("stylua 2.7.0")
+    sys.exit(0)
+open({str(record)!r}, "w", encoding="utf-8").write(json.dumps(sys.argv[1:]))
+if {exit_code} != 0:
+    sys.stdout.write("Diff in lua/demo/init.lua")
+sys.exit({exit_code})
+""",
+    )
+
+
+def _make_project(tmp_path: Path) -> Path:
+    project = tmp_path / "demo.nvim"
+    (project / "lua" / "demo").mkdir(parents=True)
+    (project / "plugin").mkdir()
+    (project / "tests" / "unit").mkdir(parents=True)
+    (project / "scripts").mkdir()
+    (project / "lux.toml").write_text(
+        'package = "demo"\nversion = "0.1.0"\nlua = ">=5.1"\n\n[build]\ntype = "builtin"\n',
+        encoding="utf-8",
+    )
+    (project / "lux.lock").write_text('{"version": "2.0.0"}\n', encoding="utf-8")
+    (project / ".luarc.json").write_text('{"workspace": {"library": []}}\n', encoding="utf-8")
+    (project / "stylua.toml").write_text("column_width = 100\n", encoding="utf-8")
+    (project / "selene.toml").write_text('std = "lua51"\n', encoding="utf-8")
+    (project / ".mcp.json").write_text(
+        json.dumps(
+            {"mcpServers": {"nvim": {"command": "nvim-mcp", "args": ["--connect", "auto"]}}}
+        ),
+        encoding="utf-8",
+    )
+    (project / ".codex").mkdir()
+    (project / ".codex" / "config.toml").write_text(
+        '[mcp_servers.nvim]\ncommand = "nvim-mcp"\nargs = ["--connect", "auto"]\n',
+        encoding="utf-8",
+    )
+    (project / "lua" / "demo" / "init.lua").write_text("return {}\n", encoding="utf-8")
+    (project / "plugin" / "demo.lua").write_text("-- plugin\n", encoding="utf-8")
+    (project / "tests" / "minimal_init.lua").write_text("return 1\n", encoding="utf-8")
+    (project / "tests" / "smoke.lua").write_text("io.stdout:write('smoke: ok')\n", encoding="utf-8")
+    (project / "tests" / "unit" / "test_config.lua").write_text("return {}\n", encoding="utf-8")
+    (project / "scripts" / "test.lua").write_text("-- runner\n", encoding="utf-8")
+    return project
+
+
+def _config(
+    project: Path,
+    nvim: Path | None,
+    lx: Path | None,
+    *,
+    path_env: str = "",
+    env_extra: dict[str, str] | None = None,
+) -> AppConfig:
+    env = {"PATH": path_env, "HOME": str(project / "home")}
+    if env_extra:
+        env.update(env_extra)
+    return AppConfig(
+        cwd=project,
+        env=env,
+        tools=ToolPaths(
+            nvim=str(nvim) if nvim else None,
+            lx=str(lx) if lx else None,
+            git=None,
+            nvim_mcp=None,
+        ),
+    )
+
+
+def test_check_passes_with_missing_optional_tools_reported(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    nvim = _fake_nvim(tmp_path / "nvim")
+    lx = _fake_lx(tmp_path / "lx")
+    result = run_check(_config(project, nvim, lx))
+    assert result.exit_code == 0, result.message
+    assert result.data is not None
+    assert result.data["required_ok"] is True
+    assert result.data["counts"]["failed"] == 0
+    names = {c["name"]: c["status"] for c in result.data["checks"]}
+    assert names["lux.toml"] == "pass"
+    assert names["lux.lock"] == "pass"
+    assert names["lua syntax (Neovim LuaJIT)"] == "pass"
+    assert names["health check"] == "pass"
+    assert result.data["optional_tools"]["stylua"]["status"] == "missing"
+    assert result.data["optional_tools"]["selene"]["status"] == "missing"
+    assert {d.code for d in result.diagnostics} >= {"stylua_missing", "selene_missing"}
+
+
+def test_check_missing_required_tools_exits_environment(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    nvim = _fake_nvim(tmp_path / "nvim")
+    lx = _fake_lx(tmp_path / "lx")
+    result = run_check(_config(project, None, lx))
+    assert result.exit_code == EXIT_ENVIRONMENT
+    assert result.data is not None
+    assert result.data["required_ok"] is False
+    assert any(d.code == "nvim_missing" for d in result.diagnostics)
+
+    result2 = run_check(_config(project, nvim, None))
+    assert result2.exit_code == EXIT_ENVIRONMENT
+    assert any(d.code == "lx_missing" for d in result2.diagnostics)
+
+
+def test_check_ci_required_optional_tool_missing_is_nonzero(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    nvim = _fake_nvim(tmp_path / "nvim")
+    lx = _fake_lx(tmp_path / "lx")
+    result = run_check(
+        _config(project, nvim, lx, env_extra={"NVIM_FORGE_REQUIRE_OPTIONAL": "stylua"})
+    )
+    assert result.exit_code == EXIT_ENVIRONMENT
+    assert any(d.code == "stylua_missing" for d in result.diagnostics)
+
+
+def test_check_runs_optional_tools_when_present_and_fails_on_tool_error(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    nvim = _fake_nvim(tmp_path / "nvim")
+    lx = _fake_lx(tmp_path / "lx")
+    _fake_stylua(bin_dir / "stylua", exit_code=0)
+    _write_exec(bin_dir / "selene", 'import sys; print("selene 0.27.0"); sys.exit(0)\n')
+    result = run_check(_config(project, nvim, lx, path_env=str(bin_dir)))
+    assert result.exit_code == 0, result.message
+    assert result.data is not None
+    assert result.data["optional_tools"]["stylua"]["status"] == "ok"
+    assert result.data["optional_tools"]["selene"]["status"] == "ok"
+    names = {c["name"] for c in result.data["checks"]}
+    assert {"stylua check", "selene check"} <= names
+
+    _fake_stylua(bin_dir / "stylua", exit_code=1)
+    result2 = run_check(_config(project, nvim, lx, path_env=str(bin_dir)))
+    assert result2.exit_code == EXIT_ERROR
+    assert any(d.code == "check_failed" and "stylua" in d.message for d in result2.diagnostics)
+
+
+def test_check_lua_syntax_failure_fails_check(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    nvim = _fake_nvim(tmp_path / "nvim", syntax_fail=True)
+    lx = _fake_lx(tmp_path / "lx")
+    result = run_check(_config(project, nvim, lx))
+    assert result.exit_code == EXIT_ERROR
+    assert result.data is not None
+    syntax = [c for c in result.data["checks"] if c["name"].startswith("lua syntax")]
+    assert syntax and syntax[0]["status"] == "fail"
+
+
+def test_check_outside_project_is_usage_error(tmp_path: Path) -> None:
+    from nvim_forge.errors import UsageError
+
+    nvim = _fake_nvim(tmp_path / "nvim")
+    lx = _fake_lx(tmp_path / "lx")
+    with pytest.raises(UsageError):
+        run_check(_config(tmp_path, nvim, lx))
+
+
+def test_fmt_check_and_write_mode_with_fake_stylua(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    stylua = _fake_stylua(tmp_path / "stylua", exit_code=0)
+    config = _config(
+        project,
+        None,
+        None,
+        env_extra={"NVIM_FORGE_STYLUA": str(stylua)},
+    )
+    check_result = run_fmt(config, check=True)
+    assert check_result.exit_code == 0
+    record = json.loads(stylua.with_suffix(".args.json").read_text(encoding="utf-8"))
+    assert record[0] == "--check"
+    assert "lua/demo/init.lua" in record
+    assert all(not item.startswith("/") for item in record[1:])
+    assert all("demo.nvim" not in item for item in record)
+
+    write_result = run_fmt(config, check=False)
+    assert write_result.exit_code == 0
+    record2 = json.loads(stylua.with_suffix(".args.json").read_text(encoding="utf-8"))
+    assert "--check" not in record2
+    assert "plugin/demo.lua" in record2
+    assert "tests/unit/test_config.lua" in record2
+    assert "scripts/test.lua" in record2
+
+
+def test_fmt_failure_and_missing_tool(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    failing = _fake_stylua(tmp_path / "stylua", exit_code=1)
+    config = _config(project, None, None, env_extra={"NVIM_FORGE_STYLUA": str(failing)})
+    result = run_fmt(config, check=True)
+    assert result.exit_code == EXIT_ERROR
+    assert any(d.code == "fmt_failed" for d in result.diagnostics)
+    assert result.data is not None
+    assert result.data["returncode"] == 1
+
+    missing = _config(project, None, None)
+    with pytest.raises(EnvironmentProblemError) as excinfo:
+        run_fmt(missing, check=True)
+    assert excinfo.value.code == "stylua_missing"
+    assert excinfo.value.exit_code == EXIT_ENVIRONMENT

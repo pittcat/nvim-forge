@@ -1,0 +1,121 @@
+"""Isolated development instance workflow."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from nvim_forge.adapters import CommandRunner, minimal_env
+from nvim_forge.config import AppConfig
+from nvim_forge.errors import (
+    EXIT_ERROR,
+    EnvironmentProblemError,
+    UsageError,
+)
+from nvim_forge.result import Result
+from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
+
+
+def _project_root(config: AppConfig) -> Path:
+    try:
+        return find_project_root(config.cwd)
+    except ValueError as exc:
+        raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc
+
+
+def run_dev(
+    config: AppConfig,
+    *,
+    headless: bool = False,
+    keep_env: bool = False,
+) -> Result[dict[str, Any]]:
+    """Launch an isolated Neovim instance for the current project."""
+    if not config.tools.nvim:
+        raise EnvironmentProblemError(
+            "nvim is required for dev",
+            code="nvim_missing",
+            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
+        )
+    root = _project_root(config)
+    minimal_init = root / "tests" / "minimal_init.lua"
+    if not minimal_init.is_file():
+        raise UsageError(
+            "tests/minimal_init.lua is missing in this project",
+            hint="Run `nvim-forge init` or restore tests/minimal_init.lua.",
+        )
+    runner = CommandRunner()
+    if runner.resolve(config.tools.nvim, env=minimal_env(config.env)) is None:
+        raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
+    isolated = create_isolated_env(root, base_env=config.env, keep=keep_env)
+    cmd = [
+        config.tools.nvim,
+        "-u",
+        str(minimal_init),
+        "-i",
+        "NONE",
+        "--cmd",
+        "set noswapfile",
+        "--listen",
+        isolated.rpc_address,
+    ]
+    result_holder: Result[dict[str, Any]]
+    try:
+        if headless:
+            cmd.extend(
+                [
+                    "--headless",
+                    "-c",
+                    "lua io.stdout:write('dev: ready\\n');io.stdout:flush()",
+                    "-c",
+                    "qa!",
+                ]
+            )
+            proc = runner.run(cmd, cwd=root, env=isolated.env, timeout=60)
+            ok = proc.ok and "dev: ready" in proc.stdout
+            data: dict[str, Any] = {
+                "headless": True,
+                "project_root": str(root),
+                "rpc_address": isolated.rpc_address,
+                "isolated": isolated.to_dict(),
+                "exit_code": proc.returncode,
+                "artifact_kept": keep_env,
+                "env_dir": str(isolated.root) if keep_env else None,
+            }
+            if ok:
+                message = "dev: ready (isolated headless instance exited cleanly)"
+                if keep_env:
+                    message += f"\ndev environment kept: {isolated.root}"
+                result_holder = Result(data=data, message=message)
+            else:
+                result_holder = Result(data=data, exit_code=EXIT_ERROR)
+                result_holder.add_diagnostic("error", "dev_failed", proc.summary())
+                result_holder.message = f"dev: failed ({proc.summary()})"
+        else:
+            proc = runner.run(
+                cmd,
+                cwd=root,
+                env=isolated.env,
+                inherit_stdio=True,
+                timeout=None,
+            )
+            data = {
+                "headless": False,
+                "project_root": str(root),
+                "rpc_address": isolated.rpc_address,
+                "isolated": isolated.to_dict(),
+                "exit_code": proc.returncode,
+                "artifact_kept": keep_env,
+                "env_dir": str(isolated.root) if keep_env else None,
+            }
+            if proc.ok:
+                message = "dev: session ended"
+                if keep_env:
+                    message += f"\ndev environment kept: {isolated.root}"
+                result_holder = Result(data=data, message=message)
+            else:
+                result_holder = Result(data=data, exit_code=EXIT_ERROR)
+                result_holder.add_diagnostic("error", "dev_failed", proc.summary())
+                result_holder.message = f"dev: session failed ({proc.summary()})"
+    finally:
+        isolated.cleanup()
+    return result_holder

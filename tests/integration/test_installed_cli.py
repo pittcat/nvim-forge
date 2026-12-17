@@ -62,7 +62,7 @@ def test_unknown_argument_exit_code_and_streams(tmp_path: Path) -> None:
 
 def test_json_error_envelope_and_secret_isolation(tmp_path: Path) -> None:
     secret = "TOP_SECRET_VALUE_98765"
-    result = _run(["test", "--json"], cwd=tmp_path, env={"SECRET_TOKEN": secret})
+    result = _run(["publish", "--json"], cwd=tmp_path, env={"SECRET_TOKEN": secret})
     assert result.returncode != 0
     payload = json.loads(result.stdout)
     assert payload["schema_version"] == "nvim-forge/v1"
