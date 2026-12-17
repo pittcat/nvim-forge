@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -9,6 +10,7 @@ import json
 import os
 import re
 import tarfile
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,7 +31,7 @@ from nvim_forge.errors import (
     EnvironmentProblemError,
     UsageError,
 )
-from nvim_forge.paths import safe_join
+from nvim_forge.paths import atomic_write_bytes, safe_join
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.workflows.checks import run_check
 from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
@@ -817,21 +819,58 @@ class _BuildRun:
                 "refusing to overwrite existing build artifacts without --force: "
                 + ", ".join(sorted(conflicts)),
             )
+        dist_existed = dist.exists()
         dist.mkdir(parents=True, exist_ok=True)
-        written: list[Path] = []
+        pending: list[tuple[Path, bytes, bytes | None, Path]] = []
+        committed: list[tuple[Path, bytes, bool, bytes | None]] = []
         try:
+            # Prepare and validate every replacement temp file before touching dist/.
             for target, payload, should_write in operations:
                 if not should_write:
                     continue
-                temp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
-                temp.write_bytes(payload)
+                fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.tmp-", dir=str(dist))
+                temp = Path(temp_name)
+                try:
+                    with os.fdopen(fd, "wb") as handle:
+                        handle.write(payload)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except BaseException:
+                    temp.unlink(missing_ok=True)
+                    raise
+                backup = target.read_bytes() if os.path.lexists(target) else None
+                pending.append((target, payload, backup, temp))
+            for target, payload, backup, temp in pending:
+                existed = backup is not None
                 os.replace(temp, target)
-                written.append(target)
-        except Exception:
-            for path in written:
-                if path.name != "manifest.json":
-                    path.unlink(missing_ok=True)
-            raise
+                committed.append((target, payload, existed, backup))
+        except Exception as exc:
+            for target, payload, existed, backup in reversed(committed):
+                try:
+                    if target.is_symlink() or not target.is_file():
+                        continue
+                    if hashlib.sha256(target.read_bytes()).hexdigest() != hashlib.sha256(
+                        payload
+                    ).hexdigest():
+                        continue
+                    if existed and backup is not None:
+                        atomic_write_bytes(target, backup, overwrite=True)
+                    else:
+                        target.unlink(missing_ok=True)
+                except OSError:
+                    continue
+            for _target, _payload, _backup, temp in pending:
+                temp.unlink(missing_ok=True)
+            if not dist_existed and dist.is_dir():
+                with contextlib.suppress(OSError):
+                    dist.rmdir()
+            if isinstance(exc, _BuildStop):
+                raise
+            self.stage("artifacts", "failed", detail=f"artifact write failed: {exc}")
+            self.fail("artifact_write_failed", f"failed to write build artifacts: {exc}")
+        finally:
+            for _target, _payload, _backup, temp in pending:
+                temp.unlink(missing_ok=True)
         self.artifacts = artifact_entries
         self.state["manifest_path"] = "dist/manifest.json"
         self.state["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
