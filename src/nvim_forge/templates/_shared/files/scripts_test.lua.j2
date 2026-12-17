@@ -174,7 +174,7 @@ local reporter = {
       end
     end
     local exit_code = 0
-    if counts.failed > 0 or counts.total == 0 then
+    if counts.failed > 0 or counts.passed == 0 then
       exit_code = 1
     end
     if report_path and report_path ~= "" then

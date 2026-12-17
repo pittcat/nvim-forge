@@ -233,6 +233,16 @@ def run_test(
             elif counts["failed"] > 0:
                 exit_code = EXIT_TEST
                 state = "failed"
+            elif counts["passed"] == 0:
+                exit_code = EXIT_TEST
+                state = "failed"
+                diagnostics.append(
+                    (
+                        "error",
+                        "test_no_passed_cases",
+                        "no test case passed (all skipped or invalid); not counted as pass",
+                    )
+                )
             else:
                 exit_code = EXIT_OK
                 state = "passed"

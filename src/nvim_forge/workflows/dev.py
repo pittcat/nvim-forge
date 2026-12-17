@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -47,10 +48,22 @@ def run_dev(
     if runner.resolve(config.tools.nvim, env=minimal_env(config.env)) is None:
         raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
     isolated = create_isolated_env(root, base_env=config.env, keep=keep_env)
+    bootstrap = isolated.root / "dev-bootstrap.lua"
+    bootstrap.write_text(
+        "local ok, err = pcall(dofile, "
+        + json.dumps(str(minimal_init), ensure_ascii=False)
+        + ")\n"
+        "if not ok then\n"
+        '  io.stderr:write("dev: init failed: " .. tostring(err) .. "\\n")\n'
+        "  io.stderr:flush()\n"
+        "  os.exit(1)\n"
+        "end\n",
+        encoding="utf-8",
+    )
     cmd = [
         config.tools.nvim,
         "-u",
-        str(minimal_init),
+        str(bootstrap),
         "-i",
         "NONE",
         "--cmd",
@@ -88,7 +101,8 @@ def run_dev(
                 result_holder = Result(data=data, message=message)
             else:
                 result_holder = Result(data=data, exit_code=EXIT_ERROR)
-                result_holder.add_diagnostic("error", "dev_failed", proc.summary())
+                detail = (proc.stderr or proc.stdout).strip() or proc.summary()
+                result_holder.add_diagnostic("error", "dev_failed", detail[:2000])
                 result_holder.message = f"dev: failed ({proc.summary()})"
         else:
             proc = runner.run(

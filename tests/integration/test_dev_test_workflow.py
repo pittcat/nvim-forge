@@ -205,6 +205,38 @@ def test_real_full_test_workflow_failures_and_artifacts(
     recovered = run_test(config, suite="unit")
     assert recovered.ok, recovered.message
 
+    # All-skipped suite must fail in both Lua and Python layers and still clean up.
+    unit_config = project / "tests" / "unit" / "test_config.lua"
+    original_unit = unit_config.read_bytes()
+    skip_only = project / "tests" / "unit" / "test_only_skip.lua"
+    skip_only.write_text(
+        'local MiniTest = require("mini.test")\n'
+        "local T = MiniTest.new_set()\n"
+        'T["only skip"] = function() MiniTest.skip("not applicable") end\n'
+        "return T\n",
+        encoding="utf-8",
+    )
+    unit_config.unlink()
+    try:
+        all_skipped = run_test(config, suite="unit")
+        assert all_skipped.exit_code == EXIT_TEST
+        assert all_skipped.data is not None
+        assert all_skipped.data["state"] == "failed"
+        assert all_skipped.data["counts"] == {
+            "passed": 0,
+            "failed": 0,
+            "skipped": 1,
+            "total": 1,
+        }
+        assert any(
+            d.code in {"test_runner_failed", "test_no_passed_cases"}
+            for d in all_skipped.diagnostics
+        )
+        assert list(temp_root.iterdir()) == []
+    finally:
+        skip_only.unlink(missing_ok=True)
+        unit_config.write_bytes(original_unit)
+
     # UI baseline mismatch must fail and must not overwrite; explicit update repairs it.
     original = baseline_path.read_bytes()
     baseline_path.write_text("--|corrupted baseline\n", encoding="utf-8")
@@ -314,6 +346,21 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
     assert dev.ok, dev.message
     assert "dev: ready" in (dev.message or "")
     assert list(temp_root.iterdir()) == []
+    minimal_init = project / "tests" / "minimal_init.lua"
+    original_init = minimal_init.read_bytes()
+    minimal_init.write_text('error("boom-init-failure")\n', encoding="utf-8")
+    try:
+        broken_dev = run_dev(config, headless=True)
+        assert broken_dev.exit_code != 0
+        assert broken_dev.data is not None
+        assert "dev: ready" not in (broken_dev.message or "")
+        assert any(
+            d.code == "dev_failed" and "boom-init-failure" in d.message
+            for d in broken_dev.diagnostics
+        )
+        assert list(temp_root.iterdir()) == []
+    finally:
+        minimal_init.write_bytes(original_init)
     dev_keep = run_dev(config, headless=True, keep_env=True)
     assert dev_keep.ok
     assert dev_keep.data is not None

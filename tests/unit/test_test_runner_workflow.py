@@ -139,6 +139,30 @@ def test_run_test_skipped_cases_distinguished(tmp_path: Path) -> None:
     assert states == ["passed", "skipped"]
 
 
+def test_run_test_rejects_all_skipped_cases(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    report = {
+        **REPORT_TEMPLATE,
+        "cases": [
+            {
+                "name": "a",
+                "file": "tests/unit/test_a.lua",
+                "suite": "unit",
+                "state": "skipped",
+                "notes": ["not applicable"],
+            }
+        ],
+        "counts": {"passed": 0, "failed": 0, "skipped": 1, "total": 1},
+    }
+    nvim = _fake_nvim(project, _writer_body(report, 0))
+    result = run_test(_config(project, nvim), suite="unit")
+    assert result.exit_code == EXIT_TEST
+    assert result.data is not None
+    assert result.data["state"] == "failed"
+    assert result.data["counts"] == {"passed": 0, "failed": 0, "skipped": 1, "total": 1}
+    assert any(d.code == "test_no_passed_cases" for d in result.diagnostics)
+
+
 def test_run_test_rejects_empty_cases(tmp_path: Path) -> None:
     project = _make_project(tmp_path)
     report = {
