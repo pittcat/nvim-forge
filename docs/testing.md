@@ -158,3 +158,26 @@ project root from its own path, so it works from any cwd.
   → exit 1 or 3 as documented.
 - UI baseline mismatch/absence → UI suite fails without rewriting baseline;
   explicit update regenerates it.
+
+
+## Global Forge skill and MCP integration tests
+
+- Global skill installer: `nvim-forge skill list|show|install --target-dir DIR
+  [--dry-run]|uninstall --target-dir DIR` (see `skills/nvim-forge/` and
+  `docs/compatibility/nvim-mcp.md`). Installer is transactional, refuses to
+  overwrite user-modified/untracked files and symlinks, writes a manifest with
+  version + sha256 hashes, and removes only unmodified owned files on
+  uninstall. `new`/`init` never install it into projects or user globals.
+- Real MCP end-to-end test (`tests/e2e/test_tui_mcp_debug.py`) spawns the
+  project-configured `nvim-mcp --connect auto`, plans/creates copy sandboxes
+  with trust digest confirmation, verifies `confirmation_required`,
+  `runner_missing` and timeout branches, reproduces a tui key regression,
+  fixes it in a fresh experiment, verifies cleanup and that a separate working
+  Neovim instance is unchanged.
+- Generated project debugging rules document the validated nvim-mcp 0.7.2
+  sandbox args, plugin_dirs layout for Lux dependencies, pinned mini.test
+  runner requirement, and client trust distinction.
+- Tests use local smart-HTTP full-history git mirrors of the pinned upstream
+  tags (populated via git CLI and served on 127.0.0.1) through a pytest
+  fixture so real `lx sync` is fast and deterministic without flaky libgit2
+  network behavior; real GitHub direct sync is also verified in earlier phases.

@@ -103,6 +103,28 @@ uv run nvim-forge build [--json]
   `README.md` and `.agents/rules/` (see [docs/testing.md](docs/testing.md)).
 - Test architecture decision: [ADR-003](docs/adr/ADR-003-mini-test-dependency.md).
 
+## Global nvim-forge skill (optional)
+
+The Forge skill is distributed separately from generated projects and is
+installed only into an explicit directory:
+
+```bash
+uv run nvim-forge skill list --json
+uv run nvim-forge skill show nvim-forge --json
+
+# Explicit user-level or temporary directory; never automatic from new/init
+uv run nvim-forge skill install --target-dir ./tmp-skills --dry-run
+uv run nvim-forge skill install --target-dir ./tmp-skills
+uv run nvim-forge skill uninstall --target-dir ./tmp-skills
+```
+
+The skill source is `skills/nvim-forge/SKILL.md` plus eight on-demand
+references (`cli`, `templates`, `project-layout`, `dependencies`,
+`development`, `testing`, `mcp-integration`, `release`). Project skills are
+separate and come from `nvim-mcp`; generated projects never contain the
+`nvim-forge` skill. See [docs/compatibility/nvim-mcp.md](docs/compatibility/nvim-mcp.md)
+for the validated MCP sandbox workflow and client verification status.
+
 ## CLI contract
 
 ```text

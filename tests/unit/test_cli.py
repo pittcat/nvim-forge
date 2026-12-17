@@ -54,10 +54,6 @@ def test_unknown_command_is_usage_error(capsys) -> None:
     "argv",
     [
         ["publish"],
-        ["skill", "list"],
-        ["skill", "show", "nvim-forge"],
-        ["skill", "install", "--target-dir", "/tmp/x"],
-        ["skill", "uninstall", "--target-dir", "/tmp/x"],
     ],
 )
 def test_unimplemented_commands_fail_loudly(capsys, argv: list[str]) -> None:
@@ -65,6 +61,15 @@ def test_unimplemented_commands_fail_loudly(capsys, argv: list[str]) -> None:
     assert code == EXIT_ERROR
     assert out == ""
     assert "not_implemented" in err
+
+
+def test_skill_list_json_works(capsys) -> None:
+    code, out, err = _capture(capsys, ["skill", "list", "--json"])
+    assert code == EXIT_OK
+    payload = json.loads(out)
+    assert payload["status"] == "ok"
+    assert payload["data"]["skills"][0]["name"] == "nvim-forge"
+    assert err == ""
 
 
 def test_unimplemented_json_error_envelope(capsys) -> None:

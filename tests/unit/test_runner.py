@@ -128,12 +128,23 @@ def test_timeout_kills_process_tree(tmp_path: Path) -> None:
     while time.monotonic() < deadline:
         try:
             os.kill(child_pid, 0)
-        except ProcessLookupError:
+        except OSError:
             alive = False
             break
-        # A zombie still answers kill(0); check /proc state on Linux.
+        # A zombie still answers kill(0); check /proc state on Linux. Reading
+        # /proc can race with the process exiting and raise ESRCH.
         proc_stat = Path(f"/proc/{child_pid}/stat")
-        if proc_stat.exists() and proc_stat.read_text(encoding="utf-8").split()[2] == "Z":
+        try:
+            state = proc_stat.read_text(encoding="utf-8").split()[2]
+        except FileNotFoundError:
+            if Path("/proc").is_dir():
+                alive = False
+                break
+            state = ""
+        except (OSError, IndexError):
+            alive = False
+            break
+        if state == "Z":
             alive = False
             break
         time.sleep(0.05)

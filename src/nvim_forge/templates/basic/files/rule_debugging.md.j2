@@ -43,25 +43,93 @@ lx sync --lua-version 5.1
 5. Confirm no Neovim child instance, RPC socket, or temporary directory is left
    behind (test hooks stop child processes; isolated envs clean up).
 
-## 3. MCP sandbox debugging (when nvim-mcp is configured)
+## 3. MCP sandbox debugging (when nvim-mcp is configured; validated with nvim-mcp 0.7.2)
 
-Project client configs live in `.mcp.json` and `.codex/config.toml`; upstream
-skills live in `.agents/skills` and `.claude/skills` (not the global Forge
-skill). Client trust and MCP tool availability must be confirmed in the client.
+Project configs `.mcp.json` and `.codex/config.toml` register the local stdio
+command `nvim-mcp --connect auto`; upstream skills are installed in
+`.agents/skills/` and `.claude/skills/` (never the global `nvim-forge` skill).
+Distinguish four layers: config files exist/parse; the client trusted/loaded
+the project; the MCP server is connected; a real tool call succeeded. If the
+client has not authorized the project or tools are unavailable, keep using the
+native workflow above and record MCP verification as not performed.
 
-1. Confirm the client loaded project config, can see the project skills and
-   that MCP tools are actually callable (registration alone is not enough).
-2. Use the `nvim-plugin-dev` skill workflow: `debug_sandbox` plan with custom
-   mode and `plugin_dirs` containing this project (plus local Lua deps if any),
-   default copy, network disabled. Review the risk summary and trust digest;
-   create the experiment only after confirming the matching digest.
-3. Bind all subsequent calls to `experiment_id`. Run `debug_run_tests` for a
-   baseline; missing runner/empty tests/partial results are not a pass.
-4. Replay keys/commands with `debug_sandbox` run, assert screen or state, and
-   record expected vs actual. After source edits, destroy the old copy and
-   create a fresh experiment (reload does not sync source changes).
-5. Always `destroy` the experiment and verify cleanup, including on timeout or
-   failure. Never send experiment code to a working instance.
+### Prepare sandbox plugin directories
 
-If MCP is unavailable, fall back to the native headless/test-runner workflow
-above and record that MCP verification was not performed.
+`debug_sandbox` custom `plugin_dirs` expects normal Neovim runtime layout
+(`lua/...`), whereas Lux installs dependencies under `.lux/5.1/.../src/`.
+Expose required runtime/test dependencies as local plugin directories with a
+`lua/` tree (for example, `morph.nvim` for this project's runtime dependency,
+and a pinned upstream `mini.nvim` checkout whose `lua/mini/test.lua` matches
+nvim-mcp's pinned source). Pass the project directory itself too so its `lua/`,
+`plugin/`, `tests/` and `scripts/` are available in the copy.
+
+### Plan and confirm trust
+
+Call `debug_sandbox` with:
+`{action = "plan", mode = "custom", plugin_dirs = [project, ...deps], plugin_source = "copy", allow_network = false}`.
+Inspect `entry`, `risks`, `requires_confirmation`, `trust_digest`,
+`plugin_source`, `isolation_not_guaranteed`, `network_allowed`, `plugins`.
+Ask the user to confirm trust in the plugin and generated entry; do not proceed
+without confirmation. Re-plan when config, plugins, sources or network change.
+The sandbox process still runs with the current user's system permissions;
+network is disabled by default but blocking is best-effort, not a security
+boundary.
+
+Create only after confirmation with the exact digest:
+`{action = "create", mode = "custom", plugin_dirs = [...], plugin_source = "copy", allow_network = false, confirm_trusted = true, trust_digest = "<exact plan digest>"}`
+(default `startup_timeout_ms = 60000`, `ttl_ms = 900000`). Keep
+`experiment_id`, `pid`, `private_root`, `ttl_ms`,
+`isolation_not_guaranteed`. A `confirmation_required` error means stop and show
+the new plan/digest instead of retrying blindly. Bind every later call to
+`experiment_id`; never send experiment code to a working instance.
+
+### Baseline tests
+
+Call `debug_run_tests` with
+`{experiment_id = "<id>", runner = "mini", scope = "suite", project_dir = "<project>", timeout_ms = 120000}`.
+Check `counts` (`pass`, `fail`, `error`, `skip`, `total`), `status`,
+`complete`, `reason`, `incomplete_reasons`, `skips`, `failure_names`,
+`failures`, `report_path`, `exit_code`, `timed_out`, `parsed`, `run_id` and
+`page`. `runner_missing`, `runner_invalid`, empty/incomplete/skipped/timeout
+results are never a passing verification. nvim-mcp 0.7.2 verifies a pinned
+upstream `lua/mini/test.lua`; if the project-pinned mini.nvim file is rejected
+as `runner_invalid`, supply a plugin_dir with the pinned upstream mini.test
+file or fall back to the project's native `scripts/test.lua` (and record the
+coverage gap).
+
+### Replay keys/steps and reproduce failures
+
+Use `debug_sandbox` with
+`{action = "run", experiment_id = "<id>", steps = [...], timeout_ms = 10000}`.
+Steps include `lua` (return a value), `keys` (`mode` = `input`, `normal` or
+`insert`), `wait` (`condition`, `timeout_ms`), `assert` (`lua` or `query`,
+`op`, `value`, `message`), `command`, `tests`, and screen steps. Use bounded
+waits; record the failed step index, expected vs actual values, status and
+duration. For example:
+`{type = "lua", code = "return require('{{ namespace }}').status()"}`
+followed by `{type = "keys", keys = "+", mode = "input"}` and
+`{type = "assert", lua = "require('{{ namespace }}').status().count", op = "eq", value = 1, message = "increment"}`.
+
+### Fix and re-verify
+
+After editing source files, destroy the old copy and create a fresh experiment
+(copy mode does not see source edits; reload only clears modules and does not
+sync source changes). Re-run tests and assertions with the same inputs and
+expected values; compare before/after.
+
+### Cleanup
+
+Always call `debug_sandbox` with
+`{action = "destroy", experiment_id = "<id>"}` after success, failure or
+timeout. Confirm `cleanup.process_reaped` and `cleanup.directory_removed`;
+`action = "list"` must show no live experiment. Report any residual PID or
+directory.
+
+### Working-instance read-only diagnostics
+
+Only with explicit user authorization, use the upstream `nvim-debug` skill
+(and `nvim-performance` for timing); first verify target and PID via
+`debug_get_environment`, inspect messages/commands/mappings/module sources
+read-only, and never send sandbox-only code to the working instance. If the
+instance cannot be reached, run the native headless workflow above and record
+that MCP verification was unavailable.

@@ -389,10 +389,10 @@ def skill_list_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """List skills bundled with nvim-forge."""
+    from nvim_forge.workflows.skill import run_skill_list
 
     def action() -> Result[Any]:
-        _not_implemented("skill list", "Phase 06")
-        return Result()
+        return run_skill_list()
 
     _run("skill list", as_json, action)
 
@@ -403,12 +403,11 @@ def skill_show_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Show metadata and files of a bundled skill."""
+    from nvim_forge.workflows.skill import run_skill_show
 
     def action() -> Result[Any]:
-        _not_implemented("skill show", "Phase 06")
-        return Result()
+        return run_skill_show(name)
 
-    _ = name
     _run("skill show", as_json, action)
 
 
@@ -424,12 +423,11 @@ def skill_install_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Install the optional global nvim-forge skill into an explicit directory."""
+    from nvim_forge.workflows.skill import run_skill_install
 
     def action() -> Result[Any]:
-        _not_implemented("skill install", "Phase 06")
-        return Result()
+        return run_skill_install(target_dir, dry_run=dry_run)
 
-    _ = (target_dir, dry_run)
     _run("skill install", as_json, action)
 
 
@@ -442,12 +440,11 @@ def skill_uninstall_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Uninstall only unmodified files owned by nvim-forge."""
+    from nvim_forge.workflows.skill import run_skill_uninstall
 
     def action() -> Result[Any]:
-        _not_implemented("skill uninstall", "Phase 06")
-        return Result()
+        return run_skill_uninstall(target_dir)
 
-    _ = target_dir
     _run("skill uninstall", as_json, action)
 
 

@@ -101,3 +101,78 @@ availability are verified separately in Phase 06; static checks report
 
 Plain native diagnostics succeed without nvim-mcp (warning only). Default
 `new`/`init` will precheck nvim-mcp in Phase 03 and support explicit `--no-mcp`.
+
+
+## Phase 06 verification (2026-12-17)
+
+### MCP stdio protocol (real binary 0.7.2)
+- stdio transport is newline-delimited JSON-RPC 2.0 (not Content-Length).
+- Verified `initialize` (`protocolVersion: "2024-11-05"`, `clientInfo`),
+  `notifications/initialized`, `tools/list` (13 tools including
+  `debug_sandbox`, `debug_run_tests`, `debug_reproduce_issue`,
+  `debug_get_environment`) using a local test driver. No model/API key used.
+
+### Sandbox debugging loop (real binary 0.7.2 + real tui project)
+- Project scoped config `.mcp.json` command `nvim-mcp --connect auto` launched
+  the server in tests; no global Forge skill installed.
+- `debug_sandbox` `action:"plan"`, `mode:"custom"`, `plugin_source:"copy"`,
+  `allow_network:false` returns `entry`, `risks`, `requires_confirmation`,
+  `trust_digest`, `plugin_source`, `isolation_not_guaranteed`, `network_allowed`,
+  `plugins`. `create` without `confirm_trusted` or with a wrong digest returns
+  JSON-RPC error `data.error_type = "confirmation_required"` and creates
+  nothing. `create` with the exact digest returns `experiment_id`, `pid`,
+  `private_root`, `ttl_ms`, `status:"ready"`, `network_allowed:false`,
+  `isolation_not_guaranteed:false`.
+- `plugin_dirs` must use normal Neovim runtime layout (`lua/...`). Lux
+  installs dependencies under `.lux/5.1/.../src`; tests/guidance prepare local
+  dependency dirs with `lua/` (morph.nvim from the installed tree, plus a
+  pinned upstream mini.test for the `mini` runner). Passing the project dir
+  and morph shim allows the tui panel to open in the sandbox.
+- `debug_run_tests` `runner:"mini"`, `scope:"suite"`, `project_dir:<project>`,
+  `timeout_ms:120000`:
+  - nvim-mcp 0.7.2 verifies `lua/mini/test.lua` against pinned upstream commit
+    `40384662369322a4f7dfa9323f91e8b0b17b33f0` (blake3
+    `dd27ee6e7c5e375cb1d2133ab6c9c1d9fe139fbf167281941f80a1ebc19b4dd8`).
+    Template-pinned mini.nvim v0.18.0 `test.lua` is rejected as
+    `runner_invalid` with the expected-pinned-hash diagnostic; supplying a
+    plugin_dir with the pinned upstream file yields `runner:"mini"` and full
+    results. Without any mini plugin dir the call fails with
+    `runner_missing`.
+  - Broken key handler (`-` incrementing instead of decrementing) baseline:
+    `complete:true`, `status:"failed"`, `counts:{pass:6, fail:1, total:7}`,
+    `failure_names` populated, `exit_code != 0`, `timed_out:false`. Fixed
+    source in a fresh experiment: `status:"passed"`, `complete:true`,
+    `counts:{pass:7, fail:0, skip:0}`, `exit_code:0`, `parsed:true`.
+- `debug_sandbox` `action:"run"` with steps:
+  - broken keys `+` then `-` with assertion `count == 0` fails at
+    failed step (`actual:2`, `expected:0`), `verdict:"fail"`/not pass.
+  - wait step `condition:"false"`, `timeout_ms:150` yields step
+    `status:"timeout"`, `verdict:"invalid"`, not a pass.
+  - fixed source: `+` -> count 1, `-` -> count 0, `q` closes panel;
+    wait/assert verify `is_open()==false`, windows restored, global keymaps
+    unchanged, panel buffer removed; all steps ok, `verdict:"pass"`.
+    Note: morph.nvim lazily keeps one module-level hidden textlock probe
+    scratch buffer after first key dispatch (upstream behavior); tests assert
+    plugin-owned windows/buffers/keymaps/extmarks rather than total buffers.
+- `destroy` returns `cleanup.process_reaped:true`,
+  `cleanup.directory_removed:true`; `action:"list"` then returns
+  `experiments:[]`. A separate working Neovim instance (isolated HOME/socket,
+  marker + buffer lines + command existence + PID) was unchanged throughout.
+- Sandbox runs with current user permissions; network disabled default is
+  best-effort offline, not a security boundary (confirmed in plan risks).
+
+### Client discovery (versions checked; no tool calls claimed)
+- **Claude Code 2.1.351**: `claude mcp list` with isolated HOME/cwd inside a
+  default-generated basic project discovered `.mcp.json` and reported:
+  `nvim: nvim-mcp --connect auto - ⏸ Pending approval (run claude to approve)`.
+  This confirms project config discovery and an explicit pending trust
+  prompt; approval, skill loading and tool invocation were not performed in a
+  client session.
+- **Codex CLI 0.177.4**: `codex mcp list` with isolated CODEX_HOME/cwd
+  reported `No MCP servers configured yet` because the project was untrusted;
+  official config reference states Codex loads project-scoped
+  `.codex/config.toml` only when the project is trusted. Trust prompt, skill
+  loading and tool invocation were not driven non-interactively.
+- Both clients remain **client-unverified for actual MCP tool calls**; the
+  server/protocol and sandbox tools were verified with the local MCP driver.
+  User global configs were not modified (isolated HOME/CODEX_HOME/temp dirs).

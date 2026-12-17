@@ -104,6 +104,13 @@ class ScaffoldConflictError(ForgeError):
     exit_code = EXIT_ERROR
 
 
+class SkillConflictError(ForgeError):
+    """Global skill install/uninstall found conflicting or unowned files."""
+
+    code = "skill_conflict"
+    exit_code = EXIT_ERROR
+
+
 class NotImplementedCommandError(ForgeError):
     """Command is part of the planned contract but not implemented yet."""
 
