@@ -49,7 +49,76 @@ def _parse_timeout(config: AppConfig, override: float | None) -> float:
     return value
 
 
-def _load_report(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+def _string_list_field(item: dict[str, Any], key: str, index: int) -> str | None:
+    if key not in item:
+        return None
+    value = item[key]
+    if not isinstance(value, list):
+        return f"runner report case {index} has invalid {key}: expected a list of strings"
+    for entry in value:
+        if not isinstance(entry, str) or not entry.strip():
+            return f"runner report case {index} has an empty or non-string entry in {key}"
+    return None
+
+
+def _validate_report(
+    data: dict[str, Any], *, expected_suite: str, returncode: int
+) -> str | None:
+    if data.get("suite") != expected_suite:
+        return (
+            f"runner report suite mismatch: expected {expected_suite!r}, "
+            f"got {data.get('suite')!r}"
+        )
+    cases = data.get("cases")
+    counts = data.get("counts")
+    if not isinstance(cases, list) or not isinstance(counts, dict):
+        return "runner report is missing cases/counts"
+    computed = {"passed": 0, "failed": 0, "skipped": 0, "total": 0}
+    for index, item in enumerate(cases):
+        if not isinstance(item, dict):
+            return f"runner report case {index} is not an object"
+        for key in ("name", "file", "suite"):
+            value = item.get(key)
+            if not isinstance(value, str) or not value.strip():
+                return f"runner report case {index} has invalid {key}"
+        state = item.get("state")
+        if state not in {"passed", "failed", "skipped"}:
+            return f"runner report case {index} has invalid state {state!r}"
+        for key in ("fails", "notes"):
+            error = _string_list_field(item, key, index)
+            if error:
+                return error
+        computed[state] += 1
+        computed["total"] += 1
+    for key in ("passed", "failed", "skipped", "total"):
+        value = counts.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return f"runner report counts.{key} is not a non-negative integer"
+        if value != computed[key]:
+            return (
+                f"runner report counts.{key} is {value}, but cases contain {computed[key]}"
+            )
+    report_exit = data.get("exit_code")
+    if isinstance(report_exit, bool) or not isinstance(report_exit, int):
+        return "runner report exit_code is not an integer"
+    if report_exit != returncode:
+        return (
+            f"runner report exit_code {report_exit} does not match runner "
+            f"return code {returncode}"
+        )
+    if computed["failed"] > 0 and report_exit == 0:
+        return "runner report exit_code is 0 despite failed cases"
+    if computed["failed"] == 0 and computed["passed"] > 0 and report_exit != 0:
+        return "runner report exit_code is non-zero despite passing cases and no failures"
+    suites = data.get("suites")
+    if suites is not None and not isinstance(suites, list):
+        return "runner report suites must be a list when present"
+    return None
+
+
+def _load_report(
+    path: Path, *, expected_suite: str, returncode: int
+) -> tuple[dict[str, Any] | None, str | None]:
     if not path.is_file():
         return None, "runner report file was not created"
     try:
@@ -62,6 +131,9 @@ def _load_report(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, f"runner report protocol mismatch: {data.get('protocol')!r}"
     if not isinstance(data.get("cases"), list) or not isinstance(data.get("counts"), dict):
         return None, "runner report is missing cases/counts"
+    error = _validate_report(data, expected_suite=expected_suite, returncode=returncode)
+    if error:
+        return None, error
     return data, None
 
 
@@ -69,8 +141,6 @@ def _normalize_cases(raw_cases: list[Any]) -> tuple[list[dict[str, Any]], dict[s
     cases: list[dict[str, Any]] = []
     counts = {"passed": 0, "failed": 0, "skipped": 0, "total": 0}
     for item in raw_cases:
-        if not isinstance(item, dict):
-            continue
         state = str(item.get("state") or "unknown")
         normalized = {
             "name": str(item.get("name") or ""),
@@ -161,7 +231,9 @@ def run_test(
             f"--- stderr ---\n{run.stderr}\n"
         )
         log_path.write_text(log_text, encoding="utf-8")
-        report, report_error = _load_report(report_path)
+        report, report_error = _load_report(
+            report_path, expected_suite=suite, returncode=run.returncode
+        )
 
         result: Result[dict[str, Any]] = Result(data={})
         diagnostics: list[tuple[DiagnosticLevel, str, str]] = []

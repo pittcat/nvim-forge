@@ -178,6 +178,48 @@ def test_run_test_rejects_empty_cases(tmp_path: Path) -> None:
     assert any(d.code == "test_no_cases" for d in result.diagnostics)
 
 
+@pytest.mark.parametrize(
+    "case_name",
+    [
+        "fails_null",
+        "fails_empty_string",
+        "counts_mismatch",
+        "suite_mismatch",
+        "exit_code_mismatch",
+        "missing_name",
+        "invalid_state",
+    ],
+)
+def test_run_test_rejects_malformed_report_with_exit_4(
+    tmp_path: Path, case_name: str
+) -> None:
+    project = _make_project(tmp_path)
+    report = json.loads(json.dumps(REPORT_TEMPLATE))
+    exit_code = 0
+    if case_name == "fails_null":
+        report["cases"][0]["fails"] = None
+    elif case_name == "fails_empty_string":
+        report["cases"][0]["fails"] = [""]
+    elif case_name == "counts_mismatch":
+        report["counts"]["passed"] = 3
+    elif case_name == "suite_mismatch":
+        report["suite"] = "integration"
+    elif case_name == "exit_code_mismatch":
+        report["exit_code"] = 1
+    elif case_name == "missing_name":
+        report["cases"][0]["name"] = ""
+    elif case_name == "invalid_state":
+        report["cases"][0]["state"] = "unknown"
+    nvim = _fake_nvim(project, _writer_body(report, exit_code))
+    result = run_test(_config(project, nvim), suite="unit")
+    assert result.exit_code == EXIT_TEST
+    assert result.data is not None
+    assert result.data["state"] == "failed"
+    assert result.data["fine_grained_cases"] is False
+    assert result.data["report_error"]
+    assert any(d.code == "test_report_missing" for d in result.diagnostics)
+
+
 def test_run_test_missing_or_invalid_report_not_pass(tmp_path: Path) -> None:
     project = _make_project(tmp_path)
     missing = _fake_nvim(project, "import sys; sys.exit(0)\n")
