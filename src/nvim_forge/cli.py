@@ -1,0 +1,466 @@
+"""Command-line interface. Parsing, rendering and exit codes live here only."""
+
+from __future__ import annotations
+
+import sys
+import traceback
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from nvim_forge import __version__
+from nvim_forge.errors import (
+    EXIT_ERROR,
+    EXIT_OK,
+    EXIT_USAGE,
+    ForgeError,
+    NotImplementedCommandError,
+    UsageError,
+)
+from nvim_forge.output import Output
+from nvim_forge.result import Result
+
+EXIT_CODES_HELP = (
+    "Exit codes: 0 success; 1 general or not-implemented failure; "
+    "2 usage error; 3 environment/tool error; 4 test failure; 5 build/publish failure."
+)
+
+app = typer.Typer(
+    name="nvim-forge",
+    help=(
+        "Scaffold, test and release maintainable Neovim plugins with Lux.\n\n"
+        "Commands are grouped into project generation (new/init/templates), "
+        "project workflows (dev/test/check/fmt/docs/build/publish), environment "
+        "diagnosis (doctor/bootstrap) and optional global skill management (skill)."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+    rich_markup_mode="rich",
+    epilog=EXIT_CODES_HELP,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+
+skill_app = typer.Typer(
+    help="Manage the optional global nvim-forge skill (never runs during new/init).",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(skill_app, name="skill")
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"nvim-forge {__version__}")
+        raise typer.Exit(code=EXIT_OK)
+
+
+@app.callback()
+def _root(
+    ctx: typer.Context,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            help="Show the version and exit.",
+            is_eager=True,
+            callback=_version_callback,
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose", "-v", help="Show extra diagnostic detail (including tracebacks)."
+        ),
+    ] = False,
+) -> None:
+    _ = version
+    ctx.obj = {"verbose": verbose}
+
+
+def _not_implemented(command: str, phase: str) -> None:
+    raise NotImplementedCommandError(
+        f"command '{command}' is not implemented yet",
+        hint=f"Implemented in {phase} of the development plan.",
+    )
+
+
+def _emit_result(command: str, as_json: bool, result: Result[Any]) -> None:
+    Output(json_mode=as_json).emit_success(command, result)
+    if result.exit_code != EXIT_OK:
+        raise typer.Exit(code=result.exit_code)
+
+
+def _run(command: str, as_json: bool, action: Callable[[], Result[Any]]) -> None:
+    _emit_result(command, as_json, action())
+
+
+# ---------------------------------------------------------------------------
+# Project generation
+# ---------------------------------------------------------------------------
+
+
+@app.command("new")
+def new_command(
+    name: Annotated[str, typer.Argument(help="Project name (single directory name).")],
+    template: Annotated[
+        str, typer.Option("--template", "-t", help="Template ID (default: basic).")
+    ] = "basic",
+    path: Annotated[
+        Path | None,
+        typer.Option("--path", help="Parent directory for the new project (default: cwd)."),
+    ] = None,
+    no_mcp: Annotated[
+        bool,
+        typer.Option("--no-mcp", help="Skip nvim-mcp client configs and project skills."),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview actions without writing to disk.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Create a new Neovim plugin project from a template."""
+
+    def action() -> Result[Any]:
+        _not_implemented("new", "Phase 03")
+        return Result()
+
+    _ = (name, template, path, no_mcp, dry_run)
+    _run("new", as_json, action)
+
+
+@app.command("init")
+def init_command(
+    path: Annotated[
+        Path | None,
+        typer.Option("--path", help="Existing project directory (default: cwd)."),
+    ] = None,
+    no_mcp: Annotated[
+        bool,
+        typer.Option("--no-mcp", help="Skip nvim-mcp client configs and project skills."),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview actions and conflicts without writing.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Add missing engineering files to an existing plugin without overwriting code."""
+
+    def action() -> Result[Any]:
+        _not_implemented("init", "Phase 03")
+        return Result()
+
+    _ = (path, no_mcp, dry_run)
+    _run("init", as_json, action)
+
+
+@app.command("templates")
+def templates_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """List available templates, descriptions and capability requirements."""
+
+    def action() -> Result[Any]:
+        _not_implemented("templates", "Phase 03")
+        return Result()
+
+    _run("templates", as_json, action)
+
+
+# ---------------------------------------------------------------------------
+# Environment diagnosis and tool bootstrap
+# ---------------------------------------------------------------------------
+
+
+@app.command("doctor")
+def doctor_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Check required and optional tools without modifying user configuration."""
+
+    def action() -> Result[Any]:
+        _not_implemented("doctor", "Phase 02")
+        return Result()
+
+    _run("doctor", as_json, action)
+
+
+@app.command("bootstrap")
+def bootstrap_command(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show missing tools and planned actions only.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Report or plan installation of missing tools; never installs silently."""
+
+    def action() -> Result[Any]:
+        _not_implemented("bootstrap", "Phase 02")
+        return Result()
+
+    _ = dry_run
+    _run("bootstrap", as_json, action)
+
+
+# ---------------------------------------------------------------------------
+# Project workflows
+# ---------------------------------------------------------------------------
+
+
+@app.command("dev")
+def dev_command(
+    headless: Annotated[
+        bool, typer.Option("--headless", help="Run the isolated instance without a UI.")
+    ] = False,
+    keep_env: Annotated[
+        bool, typer.Option("--keep-env", help="Keep the temporary isolated environment.")
+    ] = False,
+) -> None:
+    """Launch an isolated Neovim development instance for the current project."""
+
+    def action() -> Result[Any]:
+        _not_implemented("dev", "Phase 04")
+        return Result()
+
+    _ = (headless, keep_env)
+    _run("dev", False, action)
+
+
+@app.command("test")
+def test_command(
+    suite: Annotated[
+        str, typer.Option("--suite", "-s", help="Test suite: unit|integration|ui|all.")
+    ] = "all",
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+    keep_artifacts: Annotated[
+        bool, typer.Option("--keep-artifacts", help="Keep logs and temp dirs on failure.")
+    ] = False,
+) -> None:
+    """Run the selected real test suites for the current project."""
+
+    def action() -> Result[Any]:
+        _not_implemented("test", "Phase 04")
+        return Result()
+
+    _ = (suite, keep_artifacts)
+    _run("test", as_json, action)
+
+
+@app.command("check")
+def check_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Run static checks and health checks for the current project."""
+
+    def action() -> Result[Any]:
+        _not_implemented("check", "Phase 04")
+        return Result()
+
+    _run("check", as_json, action)
+
+
+@app.command("fmt")
+def fmt_command(
+    check: Annotated[
+        bool, typer.Option("--check", help="Check formatting only; never write files.")
+    ] = False,
+) -> None:
+    """Format project Lua files (or check formatting with --check)."""
+
+    def action() -> Result[Any]:
+        _not_implemented("fmt", "Phase 04")
+        return Result()
+
+    _ = check
+    _run("fmt", False, action)
+
+
+@app.command("docs")
+def docs_command(
+    check: Annotated[
+        bool, typer.Option("--check", help="Validate help docs and helptags without rewriting.")
+    ] = False,
+) -> None:
+    """Generate or validate Neovim help documentation."""
+
+    def action() -> Result[Any]:
+        _not_implemented("docs", "Phase 04")
+        return Result()
+
+    _ = check
+    _run("docs", False, action)
+
+
+@app.command("build")
+def build_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Build local plugin artifacts and an artifact manifest into dist/."""
+
+    def action() -> Result[Any]:
+        _not_implemented("build", "Phase 07")
+        return Result()
+
+    _run("build", as_json, action)
+
+
+@app.command("publish")
+def publish_command(
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run", help="Explicit dry-run request (default when --execute is absent)."
+        ),
+    ] = False,
+    execute: Annotated[
+        bool,
+        typer.Option(
+            "--execute",
+            help="Allow real publishing (requires explicit user confirmation; never implicit).",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Prepare publishing; defaults to dry-run and never uploads implicitly."""
+
+    def action() -> Result[Any]:
+        _not_implemented("publish", "Phase 07")
+        return Result()
+
+    _ = (dry_run, execute)
+    _run("publish", as_json, action)
+
+
+# ---------------------------------------------------------------------------
+# Global skill management
+# ---------------------------------------------------------------------------
+
+
+@skill_app.command("list")
+def skill_list_command(
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """List skills bundled with nvim-forge."""
+
+    def action() -> Result[Any]:
+        _not_implemented("skill list", "Phase 06")
+        return Result()
+
+    _run("skill list", as_json, action)
+
+
+@skill_app.command("show")
+def skill_show_command(
+    name: Annotated[str, typer.Argument(help="Skill name.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Show metadata and files of a bundled skill."""
+
+    def action() -> Result[Any]:
+        _not_implemented("skill show", "Phase 06")
+        return Result()
+
+    _ = name
+    _run("skill show", as_json, action)
+
+
+@skill_app.command("install")
+def skill_install_command(
+    target_dir: Annotated[
+        Path,
+        typer.Option("--target-dir", help="Explicit user-level or temporary directory."),
+    ],
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview installation actions without writing.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Install the optional global nvim-forge skill into an explicit directory."""
+
+    def action() -> Result[Any]:
+        _not_implemented("skill install", "Phase 06")
+        return Result()
+
+    _ = (target_dir, dry_run)
+    _run("skill install", as_json, action)
+
+
+@skill_app.command("uninstall")
+def skill_uninstall_command(
+    target_dir: Annotated[
+        Path,
+        typer.Option("--target-dir", help="Explicit directory previously installed into."),
+    ],
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Uninstall only unmodified files owned by nvim-forge."""
+
+    def action() -> Result[Any]:
+        _not_implemented("skill uninstall", "Phase 06")
+        return Result()
+
+    _ = target_dir
+    _run("skill uninstall", as_json, action)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def _detect_command(args: Sequence[str]) -> str:
+    tokens: list[str] = []
+    for part in args:
+        if part.startswith("-"):
+            continue
+        tokens.append(part)
+        if len(tokens) == 1 and part != "skill":
+            break
+        if len(tokens) == 2:
+            break
+    return " ".join(tokens) if tokens else "nvim-forge"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Console-script entry point returning a documented exit code."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    json_mode = "--json" in args
+    verbose = "--verbose" in args or "-v" in args
+    command = _detect_command(args)
+    output = Output(json_mode=json_mode)
+    try:
+        app(args=args, prog_name="nvim-forge", standalone_mode=False)
+        return EXIT_OK
+    except typer.Exit as exc:
+        return int(getattr(exc, "exit_code", EXIT_OK))
+    except ForgeError as exc:
+        output.emit_error(command, exc)
+        return exc.exit_code
+    except typer.TyperException as exc:
+        code = int(getattr(exc, "exit_code", EXIT_USAGE) or EXIT_USAGE)
+        if json_mode:
+            output.emit_error(command, UsageError(str(exc), code="usage_error"))
+        else:
+            show = getattr(exc, "show", None)
+            if callable(show):
+                try:
+                    show(file=sys.stderr)
+                except TypeError:
+                    show()
+            else:
+                print(f"Usage error: {exc}", file=sys.stderr)
+        return code
+    except typer.Abort:
+        print("Aborted!", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:  # pragma: no cover - defensive boundary
+        if verbose:
+            traceback.print_exc(file=sys.stderr)
+        print(f"internal error: {type(exc).__name__}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

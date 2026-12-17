@@ -1,0 +1,16 @@
+# nvim-forge 开发状态
+
+| 阶段 | 状态 | 报告 |
+|---|---|---|
+| 01 Foundation | PASS | [01-REPORT.md](01-REPORT.md) |
+| 02 Toolchain/Lux | PENDING | - |
+| 03 Scaffold Basic | PENDING | - |
+| 04 Dev/Test Workflow | PENDING | - |
+| 05 Templates | PENDING | - |
+| 06 Agent Skill | PENDING | - |
+| 07 Package/Release | PENDING | - |
+| 08 Final Acceptance | PENDING | - |
+
+## 当前阶段
+
+Phase 01 完成，待 commit 后进入 Phase 02。
