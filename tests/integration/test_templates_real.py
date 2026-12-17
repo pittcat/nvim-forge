@@ -748,17 +748,13 @@ def test_all_templates_init_twice_fills_missing_and_is_idempotent(
         for entry in manifest.files:
             rel = entry.output.replace("{{ namespace }}", names.namespace)
             if rel in business:
-                assert (
-                    hashlib.sha256((project / rel).read_bytes()).hexdigest() == business[rel]
-                )
+                assert hashlib.sha256((project / rel).read_bytes()).hexdigest() == business[rel]
 
         after_first = _tree_hashes(project)
         second = run_init(config, path=project)
         assert second.ok, (template_id, second.message)
         assert second.data is not None
-        assert all(
-            item["status"] in {"unchanged", "preserved"} for item in second.data["files"]
-        )
+        assert all(item["status"] in {"unchanged", "preserved"} for item in second.data["files"])
         assert _tree_hashes(project) == after_first
 
         # Simulate an older project without metadata: detection must still pick the template.

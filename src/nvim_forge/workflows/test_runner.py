@@ -58,13 +58,10 @@ def _string_list_field(item: dict[str, Any], key: str, index: int) -> str | None
     return None
 
 
-def _validate_report(
-    data: dict[str, Any], *, expected_suite: str, returncode: int
-) -> str | None:
+def _validate_report(data: dict[str, Any], *, expected_suite: str, returncode: int) -> str | None:
     if data.get("suite") != expected_suite:
         return (
-            f"runner report suite mismatch: expected {expected_suite!r}, "
-            f"got {data.get('suite')!r}"
+            f"runner report suite mismatch: expected {expected_suite!r}, got {data.get('suite')!r}"
         )
     cases = data.get("cases")
     counts = data.get("counts")
@@ -92,16 +89,13 @@ def _validate_report(
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             return f"runner report counts.{key} is not a non-negative integer"
         if value != computed[key]:
-            return (
-                f"runner report counts.{key} is {value}, but cases contain {computed[key]}"
-            )
+            return f"runner report counts.{key} is {value}, but cases contain {computed[key]}"
     report_exit = data.get("exit_code")
     if isinstance(report_exit, bool) or not isinstance(report_exit, int):
         return "runner report exit_code is not an integer"
     if report_exit != returncode:
         return (
-            f"runner report exit_code {report_exit} does not match runner "
-            f"return code {returncode}"
+            f"runner report exit_code {report_exit} does not match runner return code {returncode}"
         )
     if computed["failed"] > 0 and report_exit == 0:
         return "runner report exit_code is 0 despite failed cases"

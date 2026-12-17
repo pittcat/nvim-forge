@@ -39,9 +39,7 @@ def _fake_nvim(tmp_path: Path, major: int, minor: int, patch: int) -> Path:
     payload = _probe_payload(major, minor, patch)
     script = tmp_path / f"nvim-{major}.{minor}.{patch}"
     script.write_text(
-        f"#!{sys.executable}\n"
-        "import json, sys\n"
-        f"print(json.dumps({payload!r}))\n",
+        f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({payload!r}))\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -121,9 +119,7 @@ def test_require_neovim_enforces_template_minimum(tmp_path: Path) -> None:
 def test_project_metadata_roundtrip_and_template_detection(tmp_path: Path) -> None:
     manifest = load_template("tui")
     names = normalize_names("panel.nvim")
-    (tmp_path / PROJECT_METADATA).write_text(
-        _metadata_content(manifest, names), encoding="utf-8"
-    )
+    (tmp_path / PROJECT_METADATA).write_text(_metadata_content(manifest, names), encoding="utf-8")
     payload, conflicts = _read_project_metadata(tmp_path)
     assert conflicts == []
     assert payload is not None

@@ -33,9 +33,7 @@ def ensure_bare_repo(root: Path, name: str, url: str, tags: list[str], timeout: 
         env.pop(key, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
-        subprocess.run(
-            [git, "init", "-q", "--bare", str(temp_repo)], check=True, timeout=timeout
-        )
+        subprocess.run([git, "init", "-q", "--bare", str(temp_repo)], check=True, timeout=timeout)
         for tag in tags:
             result = subprocess.run(
                 [

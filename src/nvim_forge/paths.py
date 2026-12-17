@@ -154,7 +154,9 @@ def ensure_within_root(root: str | os.PathLike[str], candidate: str | os.PathLik
     return resolved
 
 
-def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, *, overwrite: bool = True) -> Path:
+def atomic_write_bytes(
+    path: str | os.PathLike[str], data: bytes, *, overwrite: bool = True
+) -> Path:
     """Write ``data`` through an exclusively created sibling temp file descriptor.
 
     Replacement never follows a symlink at ``path``: ``os.replace`` swaps the

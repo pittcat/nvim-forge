@@ -43,9 +43,7 @@ def _required_optional_tools(config: AppConfig) -> set[str]:
     return {part.strip() for part in raw.split(",") if part.strip()}
 
 
-def _walk_regular_files(
-    project_root: Path, base: Path, *, suffix: str | None = None
-) -> list[Path]:
+def _walk_regular_files(project_root: Path, base: Path, *, suffix: str | None = None) -> list[Path]:
     """Walk under ``base`` without following symlinks and reject any link entry."""
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
@@ -54,8 +52,7 @@ def _walk_regular_files(
             candidate = current / name
             if candidate.is_symlink():
                 raise PathSafetyError(
-                    f"refusing to traverse symlink directory: "
-                    f"{candidate.relative_to(project_root)}"
+                    f"refusing to traverse symlink directory: {candidate.relative_to(project_root)}"
                 )
         for name in sorted(filenames):
             candidate = current / name
@@ -571,9 +568,7 @@ def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]
             except PathSafetyError as exc:
                 return unsafe_failure(exc)
             try:
-                atomic_write_bytes(
-                    tags_path, generated_tags.encode("utf-8"), overwrite=True
-                )
+                atomic_write_bytes(tags_path, generated_tags.encode("utf-8"), overwrite=True)
             except OSError as exc:
                 result = Result(
                     data={"check": False, "doc_files": [_rel(root, p) for p in doc_files]},
@@ -586,9 +581,7 @@ def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]
         # Verify :help resolves the first doc file via runtimepath.
         topic = doc_files[0].name
         verify_script = (
-            "local ok,err=pcall(vim.api.nvim_cmd,{cmd='help',args={"
-            + json.dumps(topic)
-            + "}},{});"
+            "local ok,err=pcall(vim.api.nvim_cmd,{cmd='help',args={" + json.dumps(topic) + "}},{});"
             "if not ok then io.stderr:write(tostring(err));os.exit(1) end;"
             "local name=vim.fn.expand('%:t');io.stdout:write(name);io.stdout:flush()"
         )

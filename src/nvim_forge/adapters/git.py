@@ -95,7 +95,9 @@ class GitAdapter(Adapter):
         )
         return result.ok
 
-    def tag_commit(self, cwd: Path, tag: str, *, env: Mapping[str, str] | None = None) -> str | None:
+    def tag_commit(
+        self, cwd: Path, tag: str, *, env: Mapping[str, str] | None = None
+    ) -> str | None:
         if not tag or tag.startswith("-") or "\n" in tag or "\r" in tag or "\x00" in tag:
             return None
         result = self._run(

@@ -190,9 +190,7 @@ def test_run_test_rejects_empty_cases(tmp_path: Path) -> None:
         "invalid_state",
     ],
 )
-def test_run_test_rejects_malformed_report_with_exit_4(
-    tmp_path: Path, case_name: str
-) -> None:
+def test_run_test_rejects_malformed_report_with_exit_4(tmp_path: Path, case_name: str) -> None:
     project = _make_project(tmp_path)
     report = json.loads(json.dumps(REPORT_TEMPLATE))
     exit_code = 0

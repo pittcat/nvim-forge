@@ -25,9 +25,7 @@ def main(paths: list[str]) -> int:
             failures += int(suite.get("failures", "0"))
             errors += int(suite.get("errors", "0"))
             skipped += int(suite.get("skipped", "0"))
-    print(
-        f"junit gate: {total} tests, {failures} failures, {errors} errors, {skipped} skipped"
-    )
+    print(f"junit gate: {total} tests, {failures} failures, {errors} errors, {skipped} skipped")
     if total == 0:
         print("junit gate failed: no tests were executed", file=sys.stderr)
         return 1

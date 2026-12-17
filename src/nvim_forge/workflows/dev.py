@@ -47,9 +47,7 @@ def run_dev(
     isolated = create_isolated_env(root, base_env=config.env, keep=keep_env)
     bootstrap = isolated.root / "dev-bootstrap.lua"
     bootstrap.write_text(
-        "local ok, err = pcall(dofile, "
-        + json.dumps(str(minimal_init), ensure_ascii=False)
-        + ")\n"
+        "local ok, err = pcall(dofile, " + json.dumps(str(minimal_init), ensure_ascii=False) + ")\n"
         "if not ok then\n"
         '  io.stderr:write("dev: init failed: " .. tostring(err) .. "\\n")\n'
         "  io.stderr:flush()\n"

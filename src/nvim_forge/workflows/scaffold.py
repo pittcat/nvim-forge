@@ -260,9 +260,7 @@ def run_new(
     file_entries = [
         {"path": item.path, "role": item.role, "status": "would_create"} for item in rendered.files
     ]
-    file_entries.append(
-        {"path": PROJECT_METADATA, "role": "config", "status": "would_create"}
-    )
+    file_entries.append({"path": PROJECT_METADATA, "role": "config", "status": "would_create"})
     if dry_run:
         mcp_data = _mcp_result_data(
             enabled=not no_mcp,
@@ -303,9 +301,7 @@ def run_new(
     try:
         _write_rendered_files(staging, rendered)
         metadata_path = safe_join(staging, PROJECT_METADATA)
-        metadata_path.write_text(
-            _metadata_content(manifest, names), encoding="utf-8", newline="\n"
-        )
+        metadata_path.write_text(_metadata_content(manifest, names), encoding="utf-8", newline="\n")
         mcp_data = _mcp_result_data(
             enabled=not no_mcp,
             installed=False,

@@ -134,7 +134,9 @@ def lux_git_mirrors(_lux_git_mirrors_session: object) -> object:
 
 
 @pytest.fixture(autouse=True)
-def _enable_lux_mirror_for_real_tools(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+def _enable_lux_mirror_for_real_tools(
+    request: pytest.FixtureRequest,
+) -> Generator[None, None, None]:
     """Only initialize the network-backed mirror for real-tool/network tests."""
     if request.node.get_closest_marker("real_tools") or request.node.get_closest_marker("network"):
         request.getfixturevalue("_lux_git_mirrors_session")
