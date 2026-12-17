@@ -88,7 +88,8 @@ uv run nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifa
 uv run nvim-forge check [--json]
 uv run nvim-forge fmt [--check]
 uv run nvim-forge docs [--check]
-uv run nvim-forge build [--json]
+uv run nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+uv run nvim-forge publish [--dry-run] [--target git|luarocks|all] [--json]
 ```
 
 - `test` runs the generated project's native `scripts/test.lua` (mini.test,
@@ -99,6 +100,15 @@ uv run nvim-forge build [--json]
   are warnings, missing required tools exit 3.
 - `docs` generates/validates `doc/tags` and `:help` resolution without writing
   in `--check` mode.
+- `build` validates `lux.toml`/`lux.lock`/modules/Lua syntax, verifies the
+  release Git tag, generates a rockspec via Lux and a deterministic runtime-only
+  source archive, and writes `dist/` plus `dist/manifest.json` with name,
+  version, SHA-256 and purpose. Optional stages (`--sync`, `--tests`,
+  `--check`, `--verify-install`) are explicit; existing differing artifacts need
+  `--force`.
+- `publish` is dry-run by default and performs no network or file side effects;
+  `--execute` requires `--confirm`, and real uploads are intentionally disabled
+  in this release (see [docs/release.md](docs/release.md)).
 - Every workflow has a native equivalent documented in the generated
   `README.md` and `.agents/rules/` (see [docs/testing.md](docs/testing.md)).
 - Test architecture decision: [ADR-003](docs/adr/ADR-003-mini-test-dependency.md).
@@ -138,9 +148,9 @@ nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
 nvim-forge check [--json]
 nvim-forge fmt [--check]
 nvim-forge docs [--check]
-nvim-forge build [--json]
-nvim-forge publish [--dry-run] [--json]
-nvim-forge skill list|show|install|uninstall ...
+nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]
+nvim-forge skill list|show|install|uninstall|export ...
 ```
 
 Global flags: `--verbose` shows tracebacks for unexpected errors.
@@ -160,6 +170,21 @@ Diagnostics and human error summaries always go to stderr.
 | 4 | Generated project test failure |
 | 5 | Build or publish failure |
 
+## Packaging and installation
+
+- Install/upgrade/uninstall and environment variables: [docs/install.md](docs/install.md)
+- Release runbook, LuaRocks/Git distribution, CI matrix and offline notes: [docs/release.md](docs/release.md)
+- Two dependency-management tracks (uv for the CLI, Lux for generated Lua projects): [docs/development/dependencies.md](docs/development/dependencies.md)
+- Platform/CI compatibility matrix: [docs/compatibility/platforms.md](docs/compatibility/platforms.md)
+- Third-party licenses and attribution: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+Local release artifacts are produced with `uv build`,
+`uv run nvim-forge skill export --output dist/nvim-forge-skill-0.1.0.zip`,
+and (inside a tagged plugin project) `nvim-forge build`. CI is defined in
+`.github/workflows/ci.yml` and manual release preparation in
+`.github/workflows/release.yml`; GitHub Actions execution is not performed by
+local development.
+
 ## Development docs
 
 - [ADR-001: Python/uv + Lux toolchain](docs/adr/ADR-001-toolchain-uv-lux.md)
@@ -168,4 +193,4 @@ Diagnostics and human error summaries always go to stderr.
 
 ## License
 
-MIT
+MIT — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party attributions.

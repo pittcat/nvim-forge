@@ -1,0 +1,206 @@
+# Packaging, release runbook, CI and offline notes
+
+This document covers the Phase 07 release preparation. No uploads, pushes,
+tag pushes or account registrations are performed automatically.
+
+## 1. Release artifacts
+
+### Forge CLI (Python)
+
+```bash
+uv build
+# -> dist/nvim_forge-0.1.0-py3-none-any.whl
+# -> dist/nvim_forge-0.1.0.tar.gz
+uv run nvim-forge skill export --output dist/nvim-forge-skill-0.1.0.zip --json
+```
+
+The wheel/sdist contain all templates, project rules, client config templates
+and the complete global `nvim-forge` skill tree. The standalone skill zip can
+be extracted independently (top-level `nvim-forge/SKILL.md`, eight references
+and `.nvim-forge-manifest.json` with version, file list and SHA-256 hashes).
+
+Recorded build environment (2026-12-17): `uv 0.11.7`, build backend
+`hatchling 1.33.0`, build Python 3.13.13, project `requires-python >= 3.12`.
+
+### Plugin project (`nvim-forge build`)
+
+Run inside a tagged generated plugin project:
+
+```bash
+git tag v0.1.0
+nvim-forge build [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+```
+
+- Always: validates `lux.toml` (package/version/lua/source/modules), `lux.lock`,
+  runtime files and Lua syntax; verifies the release Git tag (`v<version>` or
+  `<version>`); generates the rockspec with `lx generate-rockspec`; validates
+  package/version/source tag/module/dependency contents; creates a deterministic
+  runtime-only source archive; writes `dist/<package>-<version>-1.rockspec`,
+  `dist/<package>-<version>.tar.gz` and `dist/manifest.json` (`schema_version:
+  "nvim-forge-artifacts/v1"`, each artifact has `name`, `version`, `sha256`,
+  `size`, `purpose`, `path`, `publishable`).
+- Optional stages are explicit and reported as `passed`/`skipped`:
+  `--sync` (`lx sync`), `--tests` (full project suite), `--check` (static
+  checks), `--verify-install` (install the built rockspec into a temporary Lux
+  tree with `file://` source and require the plugin in an independent Neovim).
+- Source archive includes only runtime files (`lua/**`, `plugin/**`, `doc/*.txt`,
+  `README.md`, optional `LICENSE*`), with fixed timestamps/ownership/mode. It
+  excludes tests, scripts, `.lux`, `.git`, `.agents`, `.claude`, `.codex`,
+  `.mcp.json`, caches and local logs/secrets.
+- Existing `dist/` artifacts with different content are refused unless
+  `--force`; a user-edited root rockspec is preserved while `dist/` receives
+  the freshly generated one. Rebuilds with unchanged inputs are byte-identical.
+- Exit codes: `0` success, `3` missing required tool, `4` requested tests
+  failed, `5` build/artifact/validation failure, `2` invalid input.
+
+## 2. `nvim-forge publish` (dry-run by default)
+
+```bash
+nvim-forge publish [--dry-run] [--target git|luarocks|all] [--version V] [--json]
+nvim-forge publish --execute --confirm [...]
+```
+
+- Default/`--dry-run`: reports version, targets, planned argument-vector
+  commands and verified `dist/` artifacts; performs no network calls, no file
+  writes and no command execution. Missing `dist/manifest.json` produces an
+  `artifacts_missing` warning and plans `nvim-forge build` (execute mode
+  refuses without artifacts). Hash/package/version mismatches fail with exit 5.
+- Git-only projects (e.g. `tui` with `morph-nvim` Git dependency): LuaRocks
+  target is reported `blocked`; explicitly requesting `--target luarocks` fails
+  with `publish_restricted` (exit 5).
+- `--execute` without `--confirm` fails with `confirmation_required` (exit 2).
+- `--execute --confirm` runs the same preflight, then intentionally stops with
+  exit 5 `publish_not_performed`: **real uploads are disabled in this
+  release**. No network request, tag creation, push or upload occurs.
+- No account or API token is needed for dry-run or the publication-readiness
+  tests. The planned LuaRocks command references `$LUAROCKS_API_KEY` by name
+  only; the CLI never reads or prints credentials.
+
+### Manual publish runbook (for a future authorized release)
+
+1. Ensure `lux.toml` `[source]` has a real repository owner/URL (replace
+   `OWNER`), update version in `pyproject.toml` / `lux.toml`, commit and tag
+   `v<version>`.
+2. Build plugin artifacts: `nvim-forge build --tests --check --verify-install`.
+3. Verify the plan: `nvim-forge publish --dry-run --json`.
+4. Push the tag manually (`git push origin v<version>`).
+5. For LuaRocks publishable templates (`basic`, `library`, `agent`, `rpc`
+   without Git-only runtime deps), upload the rockspec manually with the
+   official LuaRocks tooling and a user-supplied `LUAROCKS_API_KEY`.
+6. For Python release: `nvim-forge skill export`, `uv build`, verify wheel/sdist
+   hashes, upload via your package index credentials (never commit tokens).
+7. For `tui` or any Git-only dependency: distribute via Git/tag/pack only; do
+   not upload to LuaRocks.
+
+### PyPI name check
+
+Checked on 2026-12-17 via `https://pypi.org/pypi/<name>/json`:
+
+| Name | HTTP status | Result |
+|---|---|---|
+| `nvim-forge` | 404 | available at check time |
+| `nvim_forge` | 404 | available at check time |
+| `nvimforge` | 404 | available at check time |
+| `forge-nvim` | 404 | available at check time |
+
+No rename/rebrand was performed; availability can change.
+
+## 3. Plugin distribution verification
+
+- **Git/pack**: generated `README.md` includes lazy.nvim and `vim.pack`/pack
+  installation; verified locally by cloning the project into
+  `~/.local/share/nvim/site/pack/vendor/start/<name>` in an isolated HOME and
+  requiring the module/command in a fresh Neovim. Removing the clone rolls
+  back the consumer installation.
+- **LuaRocks-style local build/install**: `lx install-rockspec` into a
+  temporary Lux tree (with the built source archive rewritten to `file://`),
+  followed by an independent Neovim process requiring the module from the Lux
+  tree paths only (outside the project directory). Verified for basic and
+  library templates and for a project with a real LuaRocks pure-Lua dependency
+  (`inspect 3.1.3`, installed by Lux from LuaRocks); deleting the consumer tree
+  rolls back installation.
+- **Git/pack dependency limitation**: for a project depending on LuaRocks rock
+  `inspect`, copying only plugin runtime files (`lua/`, `plugin/`, `doc/`)
+  into a pack directory loads the plugin, but `require("inspect")` fails — the
+  dependency is not bundled. Consumers must install dependencies via the
+  rockspec/Lux or install them separately. `tui` requires the pinned Git
+  `morph.nvim` plugin alongside it and is not LuaRocks publishable.
+
+## 4. Continuous integration
+
+- `.github/workflows/ci.yml`:
+  - `lint`: Ruff check/format + ty on Ubuntu.
+  - `python-tests`: unit tests + installed CLI test on Ubuntu/macOS/Windows.
+  - `build-artifacts`: `uv build` + standalone skill zip + resource verification
+    + artifact upload.
+  - `mcp-binary`: builds `nvim-mcp` 0.7.2 from pinned revision
+    `54b3df0fa360e2136af2084729ce6b6ede120f66` and uploads the Linux binary.
+  - `smoke` matrix: Ubuntu min Neovim `0.10.4` (no MCP), Ubuntu tui minimum
+    `0.12.7` (MCP), Ubuntu stable `0.13.0` full unit/integration/e2e (MCP),
+    `macos-14` native core flow, `windows-latest` native core flow.
+- All test/build jobs use `permissions: contents: read`, no publish tokens, and
+  read-only GitHub Actions.
+- `.github/workflows/release.yml`: manual `workflow_dispatch`, protected
+  `environment: release`, read-only permissions; builds and verifies wheel/
+  sdist/skill zip and uploads them as workflow artifacts only (no registry
+  upload).
+- Tool versions/sources and SHA-256 checksums are listed in
+  [docs/compatibility/platforms.md](compatibility/platforms.md) and enforced by
+  `.github/scripts/install-tools.{sh,ps1}`.
+- Cache keys contain OS/architecture, tool versions, `uv.lock` and Lux lock
+  hash (`hashFiles('uv.lock', '**/lux.lock')`). Caches store downloaded tools,
+  uv cache and cargo registries; project `.lux` trees are never cached and
+  every job performs a fresh sync, so a missing or stale cache cannot hide a
+  broken tool/sync path. Tool installation scripts re-verify checksums and
+  rebuild if binaries are absent.
+
+### CI status in this phase
+
+GitHub Actions were **not executed** locally (this workspace has no CI runner
+and nothing was pushed). YAML was parsed/validated locally and the Linux
+installer script was executed with real downloads/checksums for Neovim
+0.13.0 + Lux 0.55.10 + StyLua 2.7.0, but macOS/Windows provisioning and the
+Neovim minimum-version jobs remain **unverified** until CI runs. See
+[reports/07-REPORT.md](../reports/07-REPORT.md).
+
+### CI troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| `checksum mismatch for ...` | Tool release asset changed or wrong `NVIM_VERSION`; check pinned table in scripts/docs and update intentionally |
+| macOS/Linux Lux archive missing | Unsupported arch; script falls back to `cargo install lux-cli --version 0.55.10 --locked` (ensure Rust 1.88+ / cargo available) |
+| Windows Lux build slow/fails | Windows has no pinned portable Lux archive; uses `rustup toolchain install 1.88.0` + `cargo +1.88.0 install lux-cli --version 0.55.10 --locked` |
+| `lx sync` cannot reach localhost mirror | Check `NO_PROXY=127.0.0.1,localhost` (tests add it) and that Python `http.server`/`git http-backend` works on the runner |
+| `runner_invalid` / MCP tests fail | Ensure `nvim-mcp` artifact was built from pinned revision and is executable on Linux; test builds nvim-mcp per job artifact |
+| tui tests fail on old Neovim | `tui` requires Neovim `>= 0.12.0`; run on the `0.12.7`/`0.13.0` jobs |
+| Network test `test_luarocks_dependency...` fails | Needs access to LuaRocks and the dependency source host; retry or verify proxy configuration |
+| Cache exists but tool missing | Loader scripts check binaries and re-download/re-verify; caches never include `.lux` project trees |
+
+## 5. Offline capability
+
+- **After a successful `lx sync`**, the project's `.lux` tree and `lux.lock`
+  are local: `test`, `check`, `dev`, and `build --tests --check` (and
+  `--verify-install` for dependency-free projects) work with no network.
+  Verified locally with dead proxies.
+- **Local fixture mirror**: the test suite provides full bare Git mirrors for
+  pinned upstream test/runtime dependencies over local smart HTTP; a
+  `lx sync` succeeded with an unreachable HTTP(S) proxy while only localhost
+  was allowed (`NO_PROXY=127.0.0.1,localhost`). This is the supported
+  air-gapped fixture/pre-cache workflow (pre-populate mirror or project `.lux`).
+- **Limitation**: Lux has no general offline/cache fallback for resolving rock
+  sources when `.lux` and a reachable source are both absent. In our test, a
+  fresh project with an unreachable remote failed to sync and left a partial
+  `lux.lock`/empty tree; do not rely on `lx sync` offline for uncached rocks.
+  CI requires network access for tool downloads, fresh dependency sync, and the
+  LuaRocks dependency test.
+- `uv` has its own download cache; `uv sync --locked`/`uv build` can work from a
+  warmed cache, but the Forge release artifacts are self-contained once built.
+
+## 6. Tool installer and token hygiene
+
+- No API token, private key or complete environment dump is written into
+  reports, docs, wheel, sdist, templates or skill zip.
+- Generated projects omit `.agents/skills/nvim-forge`, `.env`, credentials and
+  local sandbox artifacts; releases are built from explicit allowlists.
+- License and attribution: see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+  and [LICENSE](../LICENSE) (MIT for nvim-forge).

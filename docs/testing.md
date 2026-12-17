@@ -130,10 +130,27 @@ project root from its own path, so it works from any cwd.
 - Failures → exit 1 with explicit diagnostic (missing docs, helptags error,
   outdated tags, help lookup failure).
 
-### `nvim-forge build [--json]`
-- Phase 04 implementation performs local validation only (manifest, lockfile,
-  entry Lua files, Lua syntax). Packaging artifacts/rockspec are delivered in
-  Phase 07.
+### `nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]`
+- Always: validates `lux.toml`/`lux.lock`/modules/Lua syntax and release Git
+  tag; generates a normalized rockspec with `lx generate-rockspec`; validates
+  package/version/source tag/modules/dependencies; writes deterministic runtime
+  `dist/<pkg>-<v>.tar.gz`, `dist/<pkg>-<v>-1.rockspec` and
+  `dist/manifest.json` (`name`, `version`, `sha256`, `size`, `purpose`, etc.).
+- Explicit optional stages: `--sync` (`lx sync` in isolated sandbox),
+  `--tests` (full test suite), `--check` (static checks), `--verify-install`
+  (local `lx install-rockspec` into temp tree + independent Neovim require).
+- Refuses differing existing artifacts without `--force`; preserves a
+  user-edited root rockspec; Git-only runtime deps mark `publishable: false`
+  and skip `--verify-install`.
+
+### `nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]`
+- Default dry-run reports version, targets, planned argv commands and verified
+  artifacts; no network/file/command side effects.
+- `--execute` without `--confirm` → exit 2 `confirmation_required`;
+  `--execute --confirm` → exit 5 `publish_not_performed` (real uploads
+  intentionally disabled; no side effects).
+- Git-only projects block the LuaRocks target; explicit `--target luarocks`
+  fails `publish_restricted` (exit 5).
 
 ## Environment variables
 
@@ -181,3 +198,31 @@ project root from its own path, so it works from any cwd.
   tags (populated via git CLI and served on 127.0.0.1) through a pytest
   fixture so real `lx sync` is fast and deterministic without flaky libgit2
   network behavior; real GitHub direct sync is also verified in earlier phases.
+
+
+## Phase 07 build and release tests
+
+- `tests/unit/test_publish_workflow.py`: publish dry-run plan, confirmation
+  refusal, disabled real upload (`publish_not_performed`), Git-only LuaRocks
+  restriction, artifact hash/version/manifest validation and no-side-effect
+  snapshots; rockspec module ordering normalization.
+- `tests/unit/test_skill_installer.py`: standalone deterministic skill zip
+  export (9 files + manifest, overwrite refusal, extraction).
+- `tests/integration/test_build_release_real.py` (real tools): full build with
+  `--sync --tests --check --verify-install`; artifact manifest hashes/purposes;
+  runtime-only source archive; deterministic rebuild; `--force` conflict
+  handling; root rockspec preservation; independent LuaRocks-style consumer
+  install/rollback; native Git pack clone consumption/rollback; real LuaRocks
+  pure-Lua dependency (`inspect 3.1.3`) consumer and pack dependency limitation;
+  `tui` Git-only build/publish restriction.
+- `tests/integration/test_release_packaging.py`: `uv build` wheel/sdist,
+  `uv tool install` clean wheel install outside the repository, all five
+  templates generated from the installed wheel, Git track/clone hidden-file
+  completeness, dev/test/build/skill install/export from the wheel, sdist wheel
+  rebuild and resource-set equality, home-path/credential checks.
+- `tests/integration/test_offline_workflows.py`: pre-synced `.lux` offline
+  tests/dev/check/build with dead proxies; local smart-HTTP fixture mirror sync
+  with no external network; unreachable-remote limitation.
+- CI YAML: `.github/workflows/ci.yml`, `.github/workflows/release.yml`; tool
+  installer scripts `.github/scripts/install-tools.{sh,ps1}` and composite
+  action `.github/actions/setup-tools/action.yml`.

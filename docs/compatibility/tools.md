@@ -21,8 +21,11 @@ Neovim probe details:
   `package.loadlib` inside headless Neovim and classifies failures as
   `ok`, `missing_file`, `abi_mismatch`, or `other` (e.g. undefined symbol,
   wrong ELF class, Win32 bad image).
-- Minimum supported Neovim is declared as 0.10.0; local tests ran on 0.13.0-dev.
-  Minimum and stable versions will be exercised in Phase 07 CI.
+- Minimum supported Neovim is declared as 0.10.0 (0.12.0 for `tui`); local
+  tests ran on 0.13.0-dev. Phase 07 adds CI jobs pinned to Neovim 0.10.4,
+  0.12.7 and 0.13.0, but the GitHub Actions matrix has not been executed
+  locally yet — see [platforms.md](platforms.md) for verified/unverified
+  status.
 
 ## Command runner guarantees
 

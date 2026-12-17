@@ -1,0 +1,45 @@
+# Platform, Neovim version and CI compatibility matrix
+
+Local verification date: 2026-12-17.
+
+| Platform | Local execution | CI configuration | Status |
+|---|---|---|---|
+| Linux x86_64 | Full suite (unit, integration, e2e) on Neovim 0.13.0-dev, LuaJIT 2.1.1774896198, API level 14; real Lux 0.55.10, nvim-mcp 0.7.2, StyLua 2.7.0, git 2.43.0, Lua 5.1.5 | `ubuntu-latest`: lint, Python tests, build artifacts, min Neovim 0.10.4, tui min 0.12.7, stable 0.13.0 full suite with nvim-mcp | Locally verified on Linux; GitHub Actions not executed (no push) |
+| macOS arm64/x86_64 | Not locally executed | `macos-14` native job with pinned Neovim 0.13.0; Lux archive for arm64, pinned cargo fallback for x86_64 | **BLOCKED / unverified** until CI runs |
+| Windows x86_64 | Not locally executed (Windows branches exist in runner/timeout code) | `windows-latest` native job with pinned Neovim 0.13.0; Lux built from pinned crates.io version | **BLOCKED / unverified** until CI runs |
+
+## Neovim version policy
+
+- `basic`, `library`, `agent`, `rpc` declare minimum Neovim `0.10.0`; `tui`
+  declares `0.12.0`.
+- Local verification used `0.13.0-dev-ac8459a` (the current development build
+  on the verification machine). CI is configured with pinned releases:
+  `0.10.4` (minimum for non-tui core flow), `0.12.7` (tui minimum), and
+  `0.13.0` (current stable) — with pinned SHA-256 checksums in
+  `.github/scripts/install-tools.{sh,ps1}`.
+- **Minimum and stable versions are not yet confirmed by CI execution**; the
+  CI matrix is written but has not run in this repository state.
+
+## Pinned CI tools and sources
+
+| Tool | Version | Source / checksum handling |
+|---|---|---|
+| Neovim | 0.10.4 / 0.12.7 / 0.13.0 | `github.com/neovim/neovim` release archives, hardcoded SHA-256 |
+| Lux | 0.55.10 | `github.com/lumen-oss/lux` release archives (Linux x86_64/aarch64, macOS arm64) with hardcoded SHA-256; macOS x86_64 and Windows use `cargo install lux-cli --version 0.55.10 --locked` |
+| StyLua | 2.7.0 | `github.com/JohnnyMorganz/StyLua` release zips with hardcoded SHA-256 |
+| nvim-mcp | 0.7.2 (`54b3df0fa360e2136af2084729ce6b6ede120f66`) | `cargo install --git https://github.com/pittcat/nvim-mcp --rev <rev> --locked` (Linux job artifact reused by MCP-enabled Linux jobs) |
+| Python | 3.12 | `astral-sh/setup-uv` |
+| uv | 0.11.7 | `astral-sh/setup-uv` pinned version |
+
+CI cache keys include runner OS/architecture, tool versions, `hashFiles('uv.lock', '**/lux.lock')`.
+Caches hold tool binaries, the uv download cache and cargo registries only —
+never generated project `.lux` trees; every job runs a fresh `lx sync`.
+
+## Verified locally vs. CI
+
+- Locally verified: Linux tool-installer script with real downloads and
+  checksum verification for Neovim 0.13.0, Lux 0.55.10, StyLua 2.7.0; cache
+  hit path is idempotent.
+- Workflow YAML parses with PyYAML, but GitHub Actions execution, macOS/Windows
+  provisioning, minimum Neovim jobs, and Windows PowerShell installer are
+  **unverified** in this phase.
