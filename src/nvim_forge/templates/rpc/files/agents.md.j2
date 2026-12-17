@@ -53,6 +53,26 @@ stylua --check .
 selene .
 ```
 
+## Documentation, build and delivery rules
+
+- Update help/README for user-visible changes. After help edits run
+  `nvim-forge docs`, review and commit `doc/tags` together with the help
+  change, then run `nvim-forge docs --check` (read-only; missing/stale tags
+  report `helptags_missing` / `helptags_outdated`).
+- `nvim-forge build` writes `<package>-<version>-1.rockspec` to the project
+  root during validation (absent becomes present on success; custom content is
+  preserved byte-for-byte with `existing_rockspec_preserved`; failure
+  restores/removes with no residue; symlinks are refused). Delivery builds use an isolated copy and collect artifacts only
+  from `dist/`; do not commit root generated files by default, batch-delete, or
+  `.gitignore` all `*.rockspec`.
+- Keep build success, `--verify-install`, and publish eligibility distinct.
+  Install verification executes for LuaRocks-capable templates; Git-only `tui`
+  reports `verify_install: skipped` (`verify_install_skipped`,
+  `luarocks_publishable: false`) and is never a passed check. `publish
+  --dry-run` reports `luarocks` `blocked` for Git-only projects; replacing the
+  `OWNER` placeholder (`source_owner_placeholder`) is a separate warning and
+  does not lift that restriction.
+
 ## Completion criteria
 
 1. Framing is strict (byte-accurate Content-Length, header/frame limits,

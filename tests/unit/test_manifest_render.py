@@ -184,3 +184,29 @@ def test_bundled_skill_docs_cover_mcp_fallback_and_trust() -> None:
     assert "still leaves MCP suite verification unverified" in compact_mcp
     assert "unknown experiment" in compact_mcp
     assert "same id/name" in compact_mcp
+
+
+def test_bundled_skill_release_docs_cover_delivery_conventions() -> None:
+    skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
+    development = (skill_root / "references" / "development.md").read_text(encoding="utf-8")
+    templates = (skill_root / "references" / "templates.md").read_text(encoding="utf-8")
+    release = (skill_root / "references" / "release.md").read_text(encoding="utf-8")
+    release_doc = (skill_root.parents[1] / "docs" / "release.md").read_text(encoding="utf-8")
+    compact_release_docs = " ".join(
+        " ".join(text for text in (development, templates, release, release_doc)).split()
+    )
+
+    for needle in (
+        "doc/tags",
+        "helptags_missing",
+        "helptags_outdated",
+        "existing_rockspec_preserved",
+        "verify_install_skipped",
+        "publish_restricted",
+        "source_owner_placeholder",
+        "does not lift",
+        "isolated copy",
+        "batch-delete",
+        "*.rockspec",
+    ):
+        assert needle in compact_release_docs, needle

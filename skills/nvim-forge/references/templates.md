@@ -18,4 +18,25 @@ All templates share `AGENTS.md`/`CLAUDE.md`, `.agents/rules/`, native
 `jsonrpc`, `runtime_dependencies`, `consumer_install` and
 `luarocks_publishable` are queryable in JSON.
 
+## Release conventions shared by all templates
+
+- `doc/tags` is generated, not shipped initially: after editing help run
+  `nvim-forge docs`, review and commit `doc/tags` with the help change, then
+  run `nvim-forge docs --check` (read-only; reports `helptags_missing` or
+  `helptags_outdated` on a clean checkout until then).
+- `nvim-forge build` generates a root `<package>-<version>-1.rockspec` during
+  validation: absent becomes present on success, custom content is preserved
+  byte-for-byte, failures leave no new residue and symlinks are refused.
+  Delivery builds happen in an isolated copy, record pre-build file state and
+  collect artifacts only from `dist/`; root generated files are not committed
+  by default and `*.rockspec` must never be batch-deleted or globally ignored.
+- Build success, install verification and publish eligibility are distinct:
+  `--verify-install` runs for LuaRocks-capable templates; `tui` is Git-only
+  (`morph-nvim` v0.2.4) and reports `verify_install: skipped`
+  (`verify_install_skipped`, `luarocks_publishable: false`), with
+  `publish --dry-run` showing `luarocks: blocked` (`publish_restricted` when
+  explicitly requested). The `OWNER` placeholder warning
+  (`source_owner_placeholder`) is separate and replacing it does not lift the
+  Git-only restriction.
+
 Native (Rust/C) templates are not part of this MVP.

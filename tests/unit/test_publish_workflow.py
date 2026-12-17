@@ -178,12 +178,28 @@ def test_publish_git_only_project_blocks_luarocks_target(tmp_path: Path) -> None
     ]
     assert all(command["target"] != "luarocks" for command in dry.data["commands"])
     assert any("Git/local-only" in item for item in dry.data["restrictions"])
+    assert any(d.code == "source_owner_placeholder" for d in dry.diagnostics)
+
+    # Replacing the OWNER placeholder removes only that warning; Git-only block remains.
+    lux_path = tmp_path / "lux.toml"
+    lux_text = lux_path.read_text(encoding="utf-8")
+    assert "OWNER" in lux_text
+    lux_path.write_text(lux_text.replace("OWNER", "acme"), encoding="utf-8")
+    replaced = run_publish(_config(tmp_path))
+    assert replaced.ok, replaced.message
+    assert replaced.data is not None
+    assert replaced.data["luarocks_publishable"] is False
+    replaced_targets = {item["name"]: item for item in replaced.data["targets"]}
+    assert replaced_targets["luarocks"]["status"] == "blocked"
+    assert not any(d.code == "source_owner_placeholder" for d in replaced.diagnostics)
+    before = _snapshot(tmp_path)
 
     restricted = run_publish(_config(tmp_path), target="luarocks")
     assert restricted.exit_code == EXIT_BUILD
     assert any(d.code == "publish_restricted" for d in restricted.diagnostics)
     assert restricted.data is not None
     assert restricted.data["executed"] is False
+    assert any(d.code == "publish_restricted" for d in restricted.diagnostics)
 
     git_only = run_publish(_config(tmp_path), target="git")
     assert git_only.ok

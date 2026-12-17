@@ -29,9 +29,18 @@ Forge workflows:
   warnings (make CI-required via `NVIM_FORGE_REQUIRE_OPTIONAL=stylua,selene`).
 - `fmt [--check]`: StyLua only, project Lua files only; missing -> 3.
 - `docs [--check]`: generates/validates `doc/tags` and `:help <ns>.txt`;
-  `--check` compares in a temp copy and never writes.
+  `--check` compares in a temp copy and never writes. After changing help, run
+  `nvim-forge docs`, review and commit `doc/tags` together with the help
+  change, then run `nvim-forge docs --check`. A clean copy missing tags reports
+  `helptags_missing`; stale tags report `helptags_outdated`.
 - `build`: local validation/artifacts (full packaging/release in current Forge
-  versions; see `references/release.md`).
+  versions; see `references/release.md`). `lx generate-rockspec` writes the
+  generated `<package>-<version>-1.rockspec` in the project root during
+  validation (absent → appears on success; custom content preserved
+  byte-for-byte with `existing_rockspec_preserved`; failure restores/removes
+  with no residue; symlinks refused). `dist/` is the delivery artifact source;
+  build in an isolated copy, record pre-build file state and do not commit root
+  generated files by default or batch-delete/ignore all rockspecs.
 
 UI screenshots: committed baselines (e.g. `tests/screenshots/*.txt`) compare
 with `ignore_attr=true`; failures/missing baselines are never overwritten.

@@ -1,5 +1,11 @@
 # Build and release preparation
 
+- Help tags: generated projects do not ship `doc/tags`. After editing help,
+  run `nvim-forge docs`, review and commit `doc/tags` together with the help
+  change, then run `nvim-forge docs --check` (read-only; compares in a
+  temporary copy). A clean checkout without tags reports `helptags_missing`;
+  stale content reports `helptags_outdated`. Without Forge:
+  `nvim --headless -u NONE -c "helptags doc" -c "qa!"`.
 - Local project build: `nvim-forge build --json` validates manifest, lockfile,
   modules, Lua syntax and source Git tag, generates a rockspec via
   `lx generate-rockspec`, builds a deterministic runtime-only source tarball
@@ -7,13 +13,28 @@
   purpose, publishable). Optional explicit stages: `--sync`, `--tests`,
   `--check`, `--verify-install`; `--force` replaces differing existing
   artifacts. No upload occurs.
-- Publish is dry-run by default:
+- Root rockspec: the validation step writes
+  `<package>-<version>-1.rockspec` in the project root. It appears after a
+  successful build when absent, pre-existing custom bytes are preserved
+  byte-for-byte (`existing_rockspec_preserved`) while `dist/` gets the fresh
+  copy, failures restore the prior state with no new residue, and symlinks are
+  refused. For delivery, build in an isolated copy, record pre-build file
+  state and collect artifacts only from `dist/`. Do not commit root generated
+  files by default; never batch-delete or `.gitignore` all `*.rockspec`.
+- Build, install verification and publish eligibility are distinct:
+  successful build only means `dist/` artifacts exist. `--verify-install` runs
+  for LuaRocks-capable templates; Git-only `tui` reports
+  `verify_install: skipped` (`verify_install_skipped`,
+  `luarocks_publishable: false`) and must not be counted as passed. Publish is
+  dry-run by default:
   `nvim-forge publish --dry-run --json` lists version, targets, planned argv
   commands and verified artifacts without external side effects.
   `--execute` without `--confirm` fails with `confirmation_required`;
   `--execute --confirm` preflights and stops with `publish_not_performed` in
   this release (real uploads intentionally disabled, no side effects).
-  `--target luarocks` fails for Git-only projects such as `tui`.
+  `--target luarocks` fails with `publish_restricted` for Git-only projects
+  such as `tui`; `source_owner_placeholder` is a separate warning and
+  replacing `OWNER` does not lift the Git-only restriction.
 - Python distribution: `uv build` produces wheel/sdist containing templates and
   the global `nvim-forge` skill resources; install into a clean temporary
   environment and run `nvim-forge --help/new/skill install` outside this repo.

@@ -131,6 +131,32 @@ modules/dependencies. Local consumption can be verified without Forge with
 reachable source URL or local `file://` archive) and loading modules from
 `lx path lua --tree <tree>`. Test dependencies (mini.nvim) are never shipped.
 
+## Help tags, build outputs and delivery
+
+- **`doc/tags`:** generated, not shipped initially. After changing
+  `doc/{{ namespace }}.txt` or other help, run `nvim-forge docs`, review the
+  generated `doc/tags`, commit it together with the help change, then run
+  `nvim-forge docs --check` (read-only). A clean checkout without tags reports
+  `helptags_missing`; stale tags report `helptags_outdated`. Native equivalent:
+  `nvim --headless -u NONE -c "helptags doc" -c "qa!"`.
+- **Root rockspec:** `nvim-forge build` runs `lx generate-rockspec`, which
+  writes `<package>-<version>-1.rockspec` in the project root during
+  validation. If absent it appears after a successful build; a customized file
+  is preserved byte-for-byte (`existing_rockspec_preserved`) while `dist/`
+  receives the fresh rockspec; on failure the previous state is restored with
+  no new residue (symlinks are refused). For delivery, build in an isolated
+  copy, record pre-build file state and collect artifacts only from `dist/`.
+  Do not commit root generated files by default and never batch-delete or
+  `.gitignore` all `*.rockspec`.
+- **Build vs install verification vs publish eligibility:** a successful build
+  only means `dist/` artifacts were produced. `--verify-install` executes a
+  real local rockspec install check for LuaRocks-capable templates; for
+  Git-only projects it is `skipped` (`verify_install_skipped`) with
+  `luarocks_publishable: false`. `nvim-forge publish --dry-run` reports
+  eligibility and plans commands without side effects.
+  `source_owner_placeholder` is an independent warning about `OWNER` in
+  `lux.toml`; replacing `OWNER` does not lift a Git-only restriction.
+
 ## Development rules
 
 - `.agents/rules/architecture.md`

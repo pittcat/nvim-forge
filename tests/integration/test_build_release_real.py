@@ -16,8 +16,9 @@ import pytest
 
 from nvim_forge.adapters import CommandRunner, LuxAdapter, minimal_env
 from nvim_forge.config import AppConfig, ToolPaths
-from nvim_forge.errors import EXIT_BUILD, EXIT_OK
+from nvim_forge.errors import EXIT_BUILD, EXIT_ERROR, EXIT_OK
 from nvim_forge.workflows.build import run_build
+from nvim_forge.workflows.checks import run_docs
 from nvim_forge.workflows.publish import run_publish
 from nvim_forge.workflows.scaffold import run_new
 
@@ -173,7 +174,51 @@ def test_build_artifacts_manifest_determinism_conflict_and_consumers(
     project = parent / "release.nvim"
     _sync(project, tmp_path / "lux-sandbox", tools["lx"])
     assert (project / "lux.lock").is_file()
+
+    # doc/tags lifecycle: missing/stale checks are read-only and generated tags pass
+    # in a fresh checkout after being committed.
+    docs_txt = project / "doc" / "release.txt"
+    tags_path = project / "doc" / "tags"
+    assert docs_txt.is_file()
+    assert not tags_path.exists()
+    docs_before = _snapshot(project)
+    docs_missing = run_docs(_config(project, tools), check=True)
+    assert docs_missing.exit_code == EXIT_ERROR
+    assert docs_missing.data is not None
+    assert docs_missing.data["status"] == "failed"
+    assert any(d.code == "helptags_missing" for d in docs_missing.diagnostics)
+    assert _snapshot(project) == docs_before
+    docs_generated = run_docs(_config(project, tools), check=False)
+    assert docs_generated.ok, docs_generated.message
+    assert tags_path.is_file()
+    initial_tags = tags_path.read_bytes()
+    original_doc = docs_txt.read_text(encoding="utf-8")
+    docs_txt.write_text(original_doc + "\n*release-extra* extra\n", encoding="utf-8")
+    stale_before = _snapshot(project)
+    docs_stale = run_docs(_config(project, tools), check=True)
+    assert docs_stale.exit_code == EXIT_ERROR
+    assert docs_stale.data is not None
+    assert docs_stale.data["status"] == "out_of_date"
+    assert any(d.code == "helptags_outdated" for d in docs_stale.diagnostics)
+    assert _snapshot(project) == stale_before
+    assert tags_path.read_bytes() == initial_tags
+    docs_txt.write_text(original_doc, encoding="utf-8")
+
     _init_git_and_tag(project, tools["git"])
+    fresh = tmp_path / "fresh-checkout"
+    _git(
+        tmp_path,
+        tools["git"],
+        "clone",
+        "-q",
+        "--branch",
+        "v0.1.0",
+        str(project),
+        str(fresh),
+    )
+    fresh_docs = run_docs(_config(fresh, tools), check=True)
+    assert fresh_docs.ok, fresh_docs.message
+    assert not (project / "release-0.1.0-1.rockspec").exists()
 
     # Build with every optional stage explicitly requested.
     config = _config(project, tools)
@@ -272,17 +317,24 @@ def test_build_artifacts_manifest_determinism_conflict_and_consumers(
     assert repeat.data is not None
     assert repeat.data["manifest_sha256"] == data["manifest_sha256"]
 
-    # Changed source without --force fails and preserves existing dist artifacts.
+    # Changed source without --force fails and preserves existing dist artifacts;
+    # when the root rockspec was absent before, the failed build leaves no residue.
+    root_rockspec = project / "release-0.1.0-1.rockspec"
+    root_rockspec.unlink()
+    assert not root_rockspec.exists()
     config_lua = project / "lua" / "release" / "config.lua"
     config_lua.write_text(config_lua.read_text(encoding="utf-8") + "-- local change\n")
     conflict = run_build(config)
     assert conflict.exit_code == EXIT_BUILD
     assert any(d.code == "artifact_conflict" for d in conflict.diagnostics)
     assert {path.name: path.read_bytes() for path in dist.iterdir()} == first_artifacts
+    assert not root_rockspec.exists(), "failed build must not leave a new root rockspec"
 
     forced = run_build(config, force=True)
     assert forced.ok, forced.message
     assert forced.data is not None
+    assert root_rockspec.is_file(), "successful build creates the missing root rockspec"
+    assert root_rockspec.read_bytes() == rockspec_path.read_bytes()
     changed = {item["name"]: item["sha256"] for item in forced.data["artifacts"]}
     assert changed["release-0.1.0.tar.gz"] != artifacts["release-0.1.0.tar.gz"]["sha256"]
 
@@ -290,9 +342,10 @@ def test_build_artifacts_manifest_determinism_conflict_and_consumers(
     restored = run_build(config, force=True)
     assert restored.ok, restored.message
     assert {path.name: path.read_bytes() for path in dist.iterdir()} == first_artifacts
+    assert root_rockspec.read_bytes() == rockspec_path.read_bytes()
 
-    # A user-edited root rockspec is preserved; dist gets the fresh generated one.
-    root_rockspec = project / "release-0.1.0-1.rockspec"
+    # A user-edited root rockspec is preserved on success and failure; dist gets
+    # the fresh generated one.
     root_rockspec.write_text("-- user note\n" + root_rockspec.read_text(encoding="utf-8"))
     shutil.rmtree(dist)
     preserved = run_build(config)
@@ -301,6 +354,29 @@ def test_build_artifacts_manifest_determinism_conflict_and_consumers(
     assert not rockspec_path.read_text(encoding="utf-8").startswith("-- user note")
     assert any(d.code == "existing_rockspec_preserved" for d in preserved.diagnostics)
     assert {path.name: path.read_bytes() for path in dist.iterdir()} == first_artifacts
+    custom_bytes = root_rockspec.read_bytes()
+    config_lua.write_text(config_lua.read_text(encoding="utf-8") + "-- local change\n")
+    custom_failure = run_build(config)
+    assert custom_failure.exit_code == EXIT_BUILD
+    assert any(d.code == "artifact_conflict" for d in custom_failure.diagnostics)
+    assert root_rockspec.read_bytes() == custom_bytes
+    assert {path.name: path.read_bytes() for path in dist.iterdir()} == first_artifacts
+    _git(project, tools["git"], "checkout", "--", "lua/release/config.lua")
+
+    # A symlinked root rockspec is refused and its target is untouched.
+    outside_target = tmp_path / "outside-rockspec-target"
+    outside_target.write_text("untouched\n", encoding="utf-8")
+    root_rockspec.unlink()
+    try:
+        root_rockspec.symlink_to(outside_target)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    symlink_build = run_build(config)
+    assert symlink_build.exit_code == EXIT_BUILD
+    assert any(d.code == "build_path_unsafe" for d in symlink_build.diagnostics)
+    assert outside_target.read_text(encoding="utf-8") == "untouched\n"
+    assert root_rockspec.is_symlink()
+    root_rockspec.unlink()
 
     # Independent LuaRocks-style consumer using only the install tree.
     consumer = tmp_path / "consumer-rockspec"
@@ -557,6 +633,7 @@ def test_tui_build_git_only_restriction_and_publish_plan(
     assert targets["git"]["status"] == "planned"
     assert targets["luarocks"]["status"] == "blocked"
     assert all(command["target"] != "luarocks" for command in dry.data["commands"])
+    assert any(d.code == "source_owner_placeholder" for d in dry.diagnostics)
     assert _snapshot(project) == before
 
     restricted = run_publish(config, target="luarocks")
@@ -564,9 +641,27 @@ def test_tui_build_git_only_restriction_and_publish_plan(
     assert any(d.code == "publish_restricted" for d in restricted.diagnostics)
     assert _snapshot(project) == before
 
+    # Replacing the OWNER placeholder removes that warning only; Git-only stays blocked.
+    lux_path = project / "lux.toml"
+    lux_text = lux_path.read_text(encoding="utf-8")
+    assert "OWNER" in lux_text
+    lux_path.write_text(lux_text.replace("OWNER", "acme"), encoding="utf-8")
+    after_owner = _snapshot(project)
+    dry_owner = run_publish(config)
+    assert dry_owner.ok, dry_owner.message
+    assert dry_owner.data is not None
+    assert dry_owner.data["luarocks_publishable"] is False
+    owner_targets = {item["name"]: item for item in dry_owner.data["targets"]}
+    assert owner_targets["luarocks"]["status"] == "blocked"
+    assert not any(d.code == "source_owner_placeholder" for d in dry_owner.diagnostics)
+    restricted_owner = run_publish(config, target="luarocks")
+    assert restricted_owner.exit_code == EXIT_BUILD
+    assert any(d.code == "publish_restricted" for d in restricted_owner.diagnostics)
+    assert _snapshot(project) == after_owner
+
     attempted = run_publish(config, execute=True, confirm=True)
     assert attempted.exit_code == EXIT_BUILD
     assert any(d.code == "publish_not_performed" for d in attempted.diagnostics)
-    assert _snapshot(project) == before
+    assert _snapshot(project) == after_owner
     assert not (project / ".agents" / "skills" / "nvim-forge").exists()
     assert not (project / ".claude" / "skills" / "nvim-forge").exists()

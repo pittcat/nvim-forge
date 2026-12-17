@@ -137,6 +137,14 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
     assert "v0.18.0" in installed_mcp
     assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in installed_mcp
     assert "unknown experiment" in installed_mcp
+    installed_release = (skill_dir / "references" / "release.md").read_text(encoding="utf-8")
+    installed_templates_ref = (skill_dir / "references" / "templates.md").read_text(
+        encoding="utf-8"
+    )
+    assert "doc/tags" in installed_release and "helptags_missing" in installed_release
+    assert "existing_rockspec_preserved" in installed_release
+    assert "source_owner_placeholder" in installed_templates_ref
+    assert "verify_install_skipped" in installed_templates_ref
     unchanged = _run_cli(["skill", "install", "--target-dir", str(target), "--json"], cwd=tmp_path)
     assert unchanged.returncode == 0, unchanged.stderr
     assert json.loads(unchanged.stdout)["data"]["status"] == "unchanged"

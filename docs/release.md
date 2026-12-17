@@ -50,8 +50,46 @@ nvim-forge build [--sync] [--tests] [--check] [--verify-install] [--force] [--js
 - Existing `dist/` artifacts with different content are refused unless
   `--force`; a user-edited root rockspec is preserved while `dist/` receives
   the freshly generated one. Rebuilds with unchanged inputs are byte-identical.
+- Root rockspec behavior: `lx generate-rockspec` writes
+  `<package>-<version>-1.rockspec` in the project root during validation. If
+  the root file did not exist, it appears after a successful validation; if it
+  existed unchanged or was user-customized, it stays byte-for-byte identical
+  (custom content adds `existing_rockspec_preserved`) while `dist/` gets the
+  freshly generated copy. On any build failure the previous root state is
+  restored (absent stays absent, custom bytes restored) and a symlink is
+  refused. For delivery, run the build in an isolated copy, record the
+  pre-build file state and collect artifacts only from `dist/`. Root generated
+  files are not part of the delivery commit by default; never batch-delete
+  root rockspecs or add `*.rockspec` to `.gitignore`.
 - Exit codes: `0` success, `3` missing required tool, `4` requested tests
   failed, `5` build/artifact/validation failure, `2` invalid input.
+
+### `doc/tags` lifecycle
+
+- Generated projects do not ship `doc/tags`. When help changes (or before
+  delivery), run `nvim-forge docs`, review the generated `doc/tags`, commit it
+  together with the `doc/*.txt` change, then run `nvim-forge docs --check`.
+- `nvim-forge docs --check` is read-only and compares in a temporary copy: a
+  clean checkout without tags reports `helptags_missing`; stale content reports
+  `helptags_outdated`. After generating and committing tags, a fresh checkout
+  passes. Without Forge, equivalent generation is
+  `nvim --headless -u NONE -c "helptags doc" -c "qa!"`.
+
+### Build vs install verification vs publish eligibility
+
+- A successful `build` means artifacts were produced in `dist/`; read the
+  stage list instead of inferring install or publish success.
+- `--verify-install` executes a local rockspec install check for templates
+  whose runtime dependencies are LuaRocks-installable (`basic`, `library`,
+  `agent`, `rpc`). For Git-only projects (`tui` with pinned `morph-nvim`) it is
+  reported `verify_install: skipped` with `verify_install_skipped` and
+  `luarocks_publishable: false`; a skipped stage is not a passed installation
+  check.
+- `publish --dry-run` reports eligibility: Git-only projects show the
+  `luarocks` target `blocked` (and `--target luarocks` fails with
+  `publish_restricted`). `source_owner_placeholder` is a separate warning;
+  replacing `OWNER` in `lux.toml` does not lift a Git-only dependency
+  restriction.
 
 ## 2. `nvim-forge publish` (dry-run by default)
 
@@ -67,7 +105,9 @@ nvim-forge publish --execute --confirm [...]
   refuses without artifacts). Hash/package/version mismatches fail with exit 5.
 - Git-only projects (e.g. `tui` with `morph-nvim` Git dependency): LuaRocks
   target is reported `blocked`; explicitly requesting `--target luarocks` fails
-  with `publish_restricted` (exit 5).
+  with `publish_restricted` (exit 5). `source_owner_placeholder` is reported
+  separately and replacing `OWNER` does not change that Git-only block. A
+  skipped `verify_install` is also never counted as a passed install check.
 - `--execute` without `--confirm` fails with `confirmation_required` (exit 2).
 - `--execute --confirm` runs the same preflight, then intentionally stops with
   exit 5 `publish_not_performed`: **real uploads are disabled in this

@@ -36,7 +36,8 @@ def _fake_nvim(path: Path, *, syntax_fail: bool = False) -> Path:
     return _write_exec(
         path,
         f"""
-import json, sys
+import json, re, sys
+from pathlib import Path
 joined = " ".join(sys.argv[1:])
 if "--version" in sys.argv:
     print("NVIM v0.11.0")
@@ -50,6 +51,18 @@ elif "vim.json.encode(info)" in joined:
     print(json.dumps({PROBE_JSON!r}))
 elif "health" in joined and "mod.check" in joined:
     sys.stdout.write("health: ok")
+elif "helptags doc" in joined:
+    doc = Path("doc")
+    doc.mkdir(exist_ok=True)
+    lines = []
+    for path in sorted(doc.glob("*.txt")):
+        for match in re.finditer(r"\\*([^\\s*]+)\\*", path.read_text(encoding="utf-8")):
+            lines.append(f"{{match.group(1)}}\\t{{path.name}}\\t/*{{match.group(1)}}*")
+    (doc / "tags").write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+    sys.stdout.write("OK")
+elif "nvim_cmd" in joined and "cmd='help'" in joined:
+    match = re.search(r'args=\\{{"([^"]+)"\\}}', joined)
+    sys.stdout.write(match.group(1) if match else "")
 else:
     print("OK")
 """,
@@ -361,3 +374,49 @@ def test_docs_rejects_symlinked_doc_dir_and_existing_tags_link(tmp_path: Path) -
     assert result2.exit_code == EXIT_ERROR
     assert any(d.code == "docs_path_unsafe" for d in result2.diagnostics)
     assert outside_tags.read_text(encoding="utf-8") == "untouched\n"
+
+
+def test_docs_check_reports_missing_and_outdated_tags_without_writing(
+    tmp_path: Path,
+) -> None:
+    project = _make_project(tmp_path)
+    doc_dir = project / "doc"
+    doc_dir.mkdir()
+    doc_file = doc_dir / "demo.txt"
+    doc_file.write_text("*demo.txt* help\n", encoding="utf-8")
+    nvim = _fake_nvim(tmp_path / "nvim")
+    config = _config(project, nvim, None)
+
+    before_missing = _snapshot_tree(project)
+    missing = run_docs(config, check=True)
+    assert missing.exit_code == EXIT_ERROR
+    assert missing.data is not None
+    assert missing.data["status"] == "failed"
+    assert any(d.code == "helptags_missing" for d in missing.diagnostics)
+    assert _snapshot_tree(project) == before_missing
+    assert not (doc_dir / "tags").exists()
+
+    generated = run_docs(config, check=False)
+    assert generated.ok, generated.message
+    tags_path = doc_dir / "tags"
+    assert tags_path.is_file()
+    tags_bytes = tags_path.read_bytes()
+    assert b"demo.txt" in tags_bytes
+
+    doc_file.write_text("*demo.txt* help\n*extra-topic* extra\n", encoding="utf-8")
+    before_outdated = _snapshot_tree(project)
+    outdated = run_docs(config, check=True)
+    assert outdated.exit_code == EXIT_ERROR
+    assert outdated.data is not None
+    assert outdated.data["status"] == "out_of_date"
+    assert any(d.code == "helptags_outdated" for d in outdated.diagnostics)
+    assert _snapshot_tree(project) == before_outdated
+    assert tags_path.read_bytes() == tags_bytes
+
+    regenerated = run_docs(config, check=False)
+    assert regenerated.ok, regenerated.message
+    ok = run_docs(config, check=True)
+    assert ok.ok, ok.message
+    assert ok.data is not None
+    assert ok.data["status"] == "ok"
+    assert b"extra-topic" in tags_path.read_bytes()

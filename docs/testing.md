@@ -126,7 +126,10 @@ project root from its own path, so it works from any cwd.
 - Non-check: runs real `helptags doc`, writes `doc/tags`, then verifies
   `:help <namespace>.txt` resolves via runtimepath.
 - `--check`: requires `doc/tags`, regenerates tags in a temporary copy and
-  compares content; verifies `:help` resolution; writes nothing.
+  compares content; verifies `:help` resolution; writes nothing. Missing tags
+  report `helptags_missing`; stale content reports `helptags_outdated`.
+- When help changes: run `nvim-forge docs`, review and commit `doc/tags`
+  together with the help change, then run `nvim-forge docs --check`.
 - Failures → exit 1 with explicit diagnostic (missing docs, helptags error,
   outdated tags, help lookup failure).
 
@@ -140,17 +143,18 @@ project root from its own path, so it works from any cwd.
   `--tests` (full test suite), `--check` (static checks), `--verify-install`
   (local `lx install-rockspec` into temp tree + independent Neovim require).
 - Refuses differing existing artifacts without `--force`; preserves a
-  user-edited root rockspec; Git-only runtime deps mark `publishable: false`
-  and skip `--verify-install`.
-
-### `nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]`
-- Default dry-run reports version, targets, planned argv commands and verified
-  artifacts; no network/file/command side effects.
-- `--execute` without `--confirm` → exit 2 `confirmation_required`;
-  `--execute --confirm` → exit 5 `publish_not_performed` (real uploads
-  intentionally disabled; no side effects).
-- Git-only projects block the LuaRocks target; explicit `--target luarocks`
-  fails `publish_restricted` (exit 5).
+  user-edited root rockspec. The validation step writes
+  `<package>-<version>-1.rockspec` in the project root (absent → appears on
+  success; custom bytes preserved with `existing_rockspec_preserved`; failure
+  restores prior state with no new residue; symlinks refused). Delivery builds
+  use an isolated copy, record pre-build state and collect artifacts only from
+  `dist/`; do not commit root generated files by default or batch-delete/ignore
+  all `*.rockspec`.
+- Git-only runtime deps mark `publishable: false` and skip `--verify-install`
+  (`verify_install_skipped`); a skipped install check is not a passed one.
+  `publish --dry-run` reports `luarocks` `blocked` for such projects, while
+  `source_owner_placeholder` is a separate warning that replacing `OWNER` does
+  not lift.
 
 ## Environment variables
 

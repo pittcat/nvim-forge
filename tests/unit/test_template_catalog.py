@@ -151,3 +151,36 @@ def test_readmes_document_native_release_steps_without_forge() -> None:
             assert "lx install-rockspec" not in text
         else:
             assert "lx install-rockspec" in text
+
+
+@pytest.mark.parametrize("template_id", TEMPLATE_IDS)
+def test_generated_docs_cover_help_tags_root_rockspec_and_delivery_eligibility(
+    template_id: str,
+) -> None:
+    manifest = load_template(template_id)
+    rendered = render_project(manifest, normalize_names(f"delivery-{template_id}.nvim"))
+    files = {item.path: item.content for item in rendered.files}
+    readme = " ".join(files["README.md"].split())
+    agents = " ".join(files["AGENTS.md"].split())
+
+    for text in (readme, agents):
+        assert "doc/tags" in text
+        assert "helptags_missing" in text and "helptags_outdated" in text
+        assert "nvim-forge docs" in text and "docs --check" in text
+        assert "existing_rockspec_preserved" in text
+        assert "dist/" in text
+        assert "isolated copy" in text
+        assert "batch-delete" in text or "batch delete" in text
+        assert "*.rockspec" in text
+        assert "verify_install_skipped" in text
+        assert "luarocks_publishable: false" in text
+        assert "source_owner_placeholder" in text
+        assert "OWNER" in text
+        assert "does not lift" in text
+    if template_id == "tui":
+        assert "morph.nvim" in readme and "v0.2.4" in readme
+        assert "publish_restricted" in readme
+        assert "not a passed installation check" in readme
+    else:
+        assert "LuaRocks-capable" in readme
+        assert "executes a real local rockspec install check" in readme
