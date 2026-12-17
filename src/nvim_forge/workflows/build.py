@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import gzip
 import hashlib
 import io
@@ -10,13 +9,11 @@ import json
 import os
 import re
 import tarfile
-import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
-from nvim_forge import __version__
 from nvim_forge.adapters import (
     CommandRunner,
     GitAdapter,
@@ -31,13 +28,19 @@ from nvim_forge.errors import (
     EnvironmentProblemError,
     UsageError,
 )
-from nvim_forge.paths import atomic_write_bytes, safe_join
+from nvim_forge.paths import safe_join
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.workflows.checks import run_check
 from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
+from nvim_forge.workflows.release_artifacts import (
+    ARTIFACT_MANIFEST_SCHEMA,
+    DistTransactionError,
+    normalize_rockspec,
+    validate_rockspec_text,
+    write_dist_artifacts,
+)
 from nvim_forge.workflows.test_runner import run_test
 
-ARTIFACT_MANIFEST_SCHEMA = "nvim-forge-artifacts/v1"
 DEFAULT_SOURCE_MTIME = 1704067200
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?$")
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -105,7 +108,7 @@ class _BuildRun:
         self.warnings.append({"code": code, "message": message})
         self.diagnostics.append(("warning", code, message))
 
-    def fail(self, code: str, message: str, *, exit_code: int = EXIT_BUILD) -> None:
+    def fail(self, code: str, message: str, *, exit_code: int = EXIT_BUILD) -> NoReturn:
         self.problems.append(message)
         self.diagnostics.append(("error", code, message))
         raise _BuildStop(code, message, exit_code=exit_code)
@@ -445,6 +448,7 @@ class _BuildRun:
         self.stage("check", "passed", **summary)
 
     def _resolve_tag(self) -> None:
+        assert self.version is not None
         git = self.config.tools.git
         if not git:
             raise EnvironmentProblemError(
@@ -545,7 +549,7 @@ class _BuildRun:
                 f"lx did not produce the expected rockspec {rockspec_name}",
             )
         raw_text = root_rockspec.read_text(encoding="utf-8")
-        normalized = _normalize_rockspec(raw_text)
+        normalized = normalize_rockspec(raw_text)
         data = normalized.encode("utf-8")
         if self.preexisting_rockspec_existed:
             if self.preexisting_rockspec == data:
@@ -575,41 +579,21 @@ class _BuildRun:
 
     def _validate_rockspec(self, text: str) -> None:
         assert self.package is not None and self.version is not None and self.tag is not None
-        problems: list[str] = []
-        if 'rockspec_format = "3.1"' not in text:
-            problems.append("rockspec_format is not 3.1")
-        if f'package = "{self.package}"' not in text:
-            problems.append(f"package name does not match {self.package!r}")
-        if f'version = "{self.version}-1"' not in text:
-            problems.append(f"version does not match {self.version}-1")
-        if "$(REF)" in text:
-            problems.append("source URL still contains unresolved $(REF)")
-        tag_markers = (f"/tags/{self.tag}.tar.gz", f'tag = "{self.tag}"')
-        if not any(marker in text for marker in tag_markers):
-            problems.append(f"source tag {self.tag!r} is not present in the rockspec source")
-        if "OWNER" in text:
+        problems, owner_placeholder = validate_rockspec_text(
+            text,
+            package=self.package,
+            version=self.version,
+            tag=self.tag,
+            modules=self.modules,
+            runtime_rocks=self.runtime_rocks,
+            test_dependency_names=self.test_dependency_names,
+        )
+        if owner_placeholder:
             self.add_warning(
                 "source_owner_placeholder",
                 "rockspec source URL still contains the OWNER placeholder; replace it before "
                 "publishing to LuaRocks",
             )
-        modules_block = re.search(r"modules\s*=\s*\{(.*?)\}", text, re.S)
-        if not modules_block:
-            problems.append("build.modules block is missing")
-        else:
-            for rel_path in sorted(set(self.modules.values())):
-                if f'"{rel_path}"' not in modules_block.group(1):
-                    problems.append(f"rock spec modules do not install {rel_path}")
-        dependencies_match = re.search(r"\ndependencies\s*=\s*\{(.*?)\}", text, re.S)
-        deps_block = dependencies_match.group(1) if dependencies_match else ""
-        for name in self.runtime_rocks:
-            if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])", deps_block):
-                problems.append(
-                    f"runtime dependency {name!r} is missing from rockspec dependencies"
-                )
-        for name in self.test_dependency_names:
-            if re.search(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])", deps_block):
-                problems.append(f"test dependency {name!r} leaked into rockspec dependencies")
         if problems:
             self.stage("rockspec", "failed", detail="; ".join(problems))
             self.fail("rockspec_validation_failed", "; ".join(problems))
@@ -764,153 +748,23 @@ class _BuildRun:
         source_bytes: bytes,
     ) -> None:
         assert self.package is not None and self.version is not None
-        dist = self.root / "dist"
-        if os.path.lexists(dist):
-            if dist.is_symlink():
-                self.fail("build_path_unsafe", "dist must not be a symlink")
-            if not dist.is_dir():
-                self.fail("build_path_unsafe", "dist exists and is not a directory")
-        rockspec_name = f"{self.package}-{self.version}-1.rockspec"
-        source_name = f"{self.package}-{self.version}.tar.gz"
-        payloads: list[tuple[str, str, bytes]] = [
-            (rockspec_name, "luarocks-rockspec", rockspec_bytes),
-            (source_name, "source-archive", source_bytes),
-        ]
-        artifact_entries: list[dict[str, Any]] = []
-        for name, purpose, payload in payloads:
-            artifact_entries.append(
-                {
-                    "name": name,
-                    "version": self.version,
-                    "sha256": hashlib.sha256(payload).hexdigest(),
-                    "size": len(payload),
-                    "purpose": purpose,
-                    "path": f"dist/{name}",
-                    "publishable": self.publishable if purpose == "luarocks-rockspec" else True,
-                }
-            )
-        manifest_doc = {
-            "schema_version": ARTIFACT_MANIFEST_SCHEMA,
-            "generator": f"nvim-forge {__version__}",
-            "package": self.package,
-            "project_name": self.root.name,
-            "version": self.version,
-            "rock_version": self.rock_version,
-            "lua_version": self.lua_version,
-            "luarocks_publishable": self.publishable,
-            "restrictions": list(self.restrictions),
-            "artifacts": artifact_entries,
-        }
-        manifest_bytes = (json.dumps(manifest_doc, indent=2, ensure_ascii=False) + "\n").encode(
-            "utf-8"
-        )
-
-        conflicts: list[str] = []
-        operations: list[tuple[Path, bytes, bool]] = []
-        for name, _purpose, payload in payloads:
-            target = dist / name
-            if os.path.lexists(target):
-                if target.is_symlink() or not target.is_file():
-                    self.fail("build_path_unsafe", f"refusing to replace non-file: dist/{name}")
-                existing = target.read_bytes()
-                if existing == payload:
-                    operations.append((target, payload, False))
-                elif self.force:
-                    operations.append((target, payload, True))
-                else:
-                    conflicts.append(f"dist/{name}")
-            else:
-                operations.append((target, payload, True))
-        manifest_target = dist / "manifest.json"
-        manifest_existing: bytes | None = None
-        if os.path.lexists(manifest_target):
-            if manifest_target.is_symlink() or not manifest_target.is_file():
-                self.fail(
-                    "build_path_unsafe",
-                    "refusing to replace non-file: dist/manifest.json",
-                )
-            manifest_existing = manifest_target.read_bytes()
-            if manifest_existing != manifest_bytes:
-                valid_manifest = False
-                try:
-                    parsed = json.loads(manifest_existing.decode("utf-8"))
-                    valid_manifest = (
-                        isinstance(parsed, dict)
-                        and parsed.get("schema_version") == ARTIFACT_MANIFEST_SCHEMA
-                    )
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    valid_manifest = False
-                if not valid_manifest and not self.force:
-                    self.fail(
-                        "artifact_conflict",
-                        "dist/manifest.json exists and was not created by nvim-forge; "
-                        "pass --force to overwrite it",
-                    )
-                if valid_manifest and not self.force:
-                    conflicts.append("dist/manifest.json")
-                else:
-                    operations.append((manifest_target, manifest_bytes, True))
-        elif manifest_existing is None:
-            operations.append((manifest_target, manifest_bytes, True))
-        if conflicts:
-            self.stage("artifacts", "failed", detail="existing artifacts differ")
-            self.fail(
-                "artifact_conflict",
-                "refusing to overwrite existing build artifacts without --force: "
-                + ", ".join(sorted(conflicts)),
-            )
-        dist_existed = dist.exists()
-        dist.mkdir(parents=True, exist_ok=True)
-        pending: list[tuple[Path, bytes, bytes | None, Path]] = []
-        committed: list[tuple[Path, bytes, bool, bytes | None]] = []
         try:
-            # Prepare and validate every replacement temp file before touching dist/.
-            for target, payload, should_write in operations:
-                if not should_write:
-                    continue
-                fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.tmp-", dir=str(dist))
-                temp = Path(temp_name)
-                try:
-                    with os.fdopen(fd, "wb") as handle:
-                        handle.write(payload)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except BaseException:
-                    temp.unlink(missing_ok=True)
-                    raise
-                backup = target.read_bytes() if os.path.lexists(target) else None
-                pending.append((target, payload, backup, temp))
-            for target, payload, backup, temp in pending:
-                existed = backup is not None
-                os.replace(temp, target)
-                committed.append((target, payload, existed, backup))
-        except Exception as exc:
-            for target, payload, existed, backup in reversed(committed):
-                try:
-                    if target.is_symlink() or not target.is_file():
-                        continue
-                    if hashlib.sha256(target.read_bytes()).hexdigest() != hashlib.sha256(
-                        payload
-                    ).hexdigest():
-                        continue
-                    if existed and backup is not None:
-                        atomic_write_bytes(target, backup, overwrite=True)
-                    else:
-                        target.unlink(missing_ok=True)
-                except OSError:
-                    continue
-            for _target, _payload, _backup, temp in pending:
-                temp.unlink(missing_ok=True)
-            if not dist_existed and dist.is_dir():
-                with contextlib.suppress(OSError):
-                    dist.rmdir()
-            if isinstance(exc, _BuildStop):
-                raise
-            self.stage("artifacts", "failed", detail=f"artifact write failed: {exc}")
-            self.fail("artifact_write_failed", f"failed to write build artifacts: {exc}")
-        finally:
-            for _target, _payload, _backup, temp in pending:
-                temp.unlink(missing_ok=True)
+            artifact_entries, manifest_bytes = write_dist_artifacts(
+                self.root,
+                package=self.package,
+                version=self.version,
+                rock_version=self.rock_version or f"{self.version}-1",
+                lua_version=self.lua_version,
+                publishable=self.publishable,
+                restrictions=list(self.restrictions),
+                rockspec_bytes=rockspec_bytes,
+                source_bytes=source_bytes,
+                force=self.force,
+            )
+        except DistTransactionError as exc:
+            if exc.stage_detail is not None:
+                self.stage("artifacts", "failed", detail=exc.stage_detail)
+            self.fail(exc.code, exc.message)
         self.artifacts = artifact_entries
         self.state["manifest_path"] = "dist/manifest.json"
         self.state["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
@@ -947,23 +801,6 @@ class _BuildRun:
         finally:
             if self.isolated is not None:
                 self.isolated.cleanup()
-
-
-def _normalize_rockspec(text: str) -> str:
-    """Sort generated module entries so repeated builds are byte-deterministic.
-
-    Lux emits builtin module tables in hash-map order, which changes between
-    runs; Lua table ordering is not semantically significant.
-    """
-    pattern = re.compile(r"(modules\s*=\s*\{\n)(.*?)(\n\t\},)", re.S)
-
-    def sort_modules(match: re.Match[str]) -> str:
-        lines = [line for line in match.group(2).splitlines() if line.strip()]
-        if any(line.rstrip().endswith(("{", "}")) for line in lines):
-            return match.group(0)
-        return match.group(1) + "\n".join(sorted(lines)) + match.group(3)
-
-    return pattern.sub(sort_modules, text, count=1)
 
 
 def _project_root(config: AppConfig) -> Path:

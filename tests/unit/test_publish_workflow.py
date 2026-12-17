@@ -11,12 +11,12 @@ import pytest
 from nvim_forge.adapters import CommandRunner, minimal_env
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_BUILD, EXIT_OK, EXIT_USAGE, UsageError
-from nvim_forge.workflows.build import (
-    ARTIFACT_MANIFEST_SCHEMA,
-    _normalize_rockspec,
-    load_artifacts_manifest,
-)
+from nvim_forge.workflows.build import load_artifacts_manifest
 from nvim_forge.workflows.publish import run_publish
+from nvim_forge.workflows.release_artifacts import (
+    ARTIFACT_MANIFEST_SCHEMA,
+    normalize_rockspec,
+)
 
 
 def _snapshot(root: Path) -> dict[str, bytes | str]:
@@ -113,11 +113,11 @@ def test_normalize_rockspec_sorts_modules_deterministically() -> None:
         "\t},\n"
         "}\n"
     )
-    normalized = _normalize_rockspec(text)
+    normalized = normalize_rockspec(text)
     lines = normalized.splitlines()
     module_lines = lines[4:7]
     assert module_lines == sorted(module_lines)
-    assert _normalize_rockspec(normalized) == normalized
+    assert normalize_rockspec(normalized) == normalized
 
 
 def test_publish_defaults_to_dry_run_without_side_effects(tmp_path: Path) -> None:
