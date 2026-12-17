@@ -17,7 +17,6 @@ from nvim_forge.errors import (
     EXIT_OK,
     EXIT_USAGE,
     ForgeError,
-    NotImplementedCommandError,
     UsageError,
 )
 from nvim_forge.output import Output
@@ -79,13 +78,6 @@ def _root(
 ) -> None:
     _ = version
     ctx.obj = {"verbose": verbose}
-
-
-def _not_implemented(command: str, phase: str) -> None:
-    raise NotImplementedCommandError(
-        f"command '{command}' is not implemented yet",
-        hint=f"Implemented in {phase} of the development plan.",
-    )
 
 
 def _emit_result(command: str, as_json: bool, result: Result[Any]) -> None:
@@ -340,6 +332,37 @@ def docs_command(
 
 @app.command("build")
 def build_command(
+    version: Annotated[
+        str | None,
+        typer.Option("--version", help="Release version (default: lux.toml version)."),
+    ] = None,
+    lua_version: Annotated[
+        str,
+        typer.Option("--lua-version", help="Lux Lua profile for rockspec generation."),
+    ] = "5.1",
+    sync: Annotated[
+        bool,
+        typer.Option("--sync", help="Run `lx sync` in an isolated Lux sandbox first."),
+    ] = False,
+    tests: Annotated[
+        bool,
+        typer.Option("--tests", help="Run the full project test suite before building."),
+    ] = False,
+    check: Annotated[
+        bool,
+        typer.Option("--check", help="Run static project checks before building."),
+    ] = False,
+    verify_install: Annotated[
+        bool,
+        typer.Option(
+            "--verify-install",
+            help="Install the generated rockspec into an isolated tree and require it.",
+        ),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace conflicting existing files in dist/."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Build local plugin artifacts and an artifact manifest into dist/."""
@@ -347,7 +370,16 @@ def build_command(
     from nvim_forge.workflows.build import run_build
 
     def action() -> Result[Any]:
-        return run_build(AppConfig.from_environment(cwd=Path.cwd()))
+        return run_build(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            version=version,
+            lua_version=lua_version,
+            run_sync=sync,
+            run_tests=tests,
+            run_check=check,
+            verify_install=verify_install,
+            force=force,
+        )
 
     _run("build", as_json, action)
 
@@ -364,18 +396,37 @@ def publish_command(
         bool,
         typer.Option(
             "--execute",
-            help="Allow real publishing (requires explicit user confirmation; never implicit).",
+            help="Attempt publishing (requires --confirm; no external action is performed).",
         ),
     ] = False,
+    confirm: Annotated[
+        bool,
+        typer.Option("--confirm", help="Explicitly confirm the release plan for --execute."),
+    ] = False,
+    target: Annotated[
+        str,
+        typer.Option("--target", help="Publish target: git, luarocks or all."),
+    ] = "all",
+    version: Annotated[
+        str | None,
+        typer.Option("--version", help="Release version (default: lux.toml version)."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Prepare publishing; defaults to dry-run and never uploads implicitly."""
 
-    def action() -> Result[Any]:
-        _not_implemented("publish", "Phase 07")
-        return Result()
+    from nvim_forge.workflows.publish import run_publish
 
-    _ = (dry_run, execute)
+    def action() -> Result[Any]:
+        return run_publish(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            dry_run=dry_run,
+            execute=execute,
+            confirm=confirm,
+            target=target,
+            version=version,
+        )
+
     _run("publish", as_json, action)
 
 
@@ -429,6 +480,28 @@ def skill_install_command(
         return run_skill_install(target_dir, dry_run=dry_run)
 
     _run("skill install", as_json, action)
+
+
+@skill_app.command("export")
+def skill_export_command(
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Destination zip path for the standalone skill tree."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace an existing zip file at --output."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Export the bundled global nvim-forge skill as a standalone zip."""
+
+    from nvim_forge.workflows.skill import run_skill_export
+
+    def action() -> Result[Any]:
+        return run_skill_export(output, overwrite=force)
+
+    _run("skill export", as_json, action)
 
 
 @skill_app.command("uninstall")

@@ -9,6 +9,7 @@ from nvim_forge.errors import UsageError
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.skill_bundle import (
     SKILL_NAME,
+    create_skill_zip,
     install_skill,
     list_bundled_skills,
     load_bundle,
@@ -112,3 +113,16 @@ def run_skill_uninstall(target_dir: Path) -> Result[dict[str, Any]]:
         f"{len(data['kept_untracked'])} untracked kept"
     )
     return result
+
+
+def run_skill_export(output: Path, *, overwrite: bool = False) -> Result[dict[str, Any]]:
+    """Write a standalone, reproducible zip of the bundled global skill."""
+    data = create_skill_zip(output, overwrite=overwrite)
+    data["purpose"] = "global-skill-archive"
+    return Result(
+        data=data,
+        message=(
+            f"exported skill {SKILL_NAME} {data.get('version')} to {data.get('path')} "
+            f"(sha256 {str(data.get('sha256'))[:12]}…, {len(data.get('files', []))} files)"
+        ),
+    )

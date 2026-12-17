@@ -149,8 +149,18 @@ class LuxAdapter(Adapter):
     ) -> CommandResult:
         return self._run(["test", "--lua-version", lua_version], cwd=cwd, env=env)
 
-    def path_lua(self, cwd: Path, *, lua_version: str = DEFAULT_LUA_VERSION) -> str:
-        result = self._run(["path", "lua", "--lua-version", lua_version], cwd=cwd, timeout=60)
+    def path_lua(
+        self,
+        cwd: Path,
+        *,
+        lua_version: str = DEFAULT_LUA_VERSION,
+        tree: Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> str:
+        args = ["path", "lua", "--lua-version", lua_version]
+        if tree is not None:
+            args.extend(["--tree", str(tree)])
+        result = self._run(args, cwd=cwd, env=env, timeout=60)
         if not result.ok:
             return ""
         return result.stdout.strip()
@@ -160,6 +170,27 @@ class LuxAdapter(Adapter):
         if not result.ok:
             return ""
         return result.stdout.strip()
+
+    def install_rockspec(
+        self,
+        rockspec: Path,
+        *,
+        lua_version: str = DEFAULT_LUA_VERSION,
+        tree: Path | None = None,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        args = [
+            "install-rockspec",
+            str(rockspec),
+            "--lua-version",
+            lua_version,
+            "--no-progress",
+            "--no-prompt",
+        ]
+        if tree is not None:
+            args.extend(["--tree", str(tree)])
+        return self._run(args, cwd=cwd, env=env, timeout=240)
 
     def generate_rockspec(
         self,

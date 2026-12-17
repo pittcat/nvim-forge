@@ -67,7 +67,7 @@ def test_json_error_envelope_and_secret_isolation(tmp_path: Path) -> None:
     payload = json.loads(result.stdout)
     assert payload["schema_version"] == "nvim-forge/v1"
     assert payload["status"] == "error"
-    assert payload["error"]["code"] == "not_implemented"
+    assert payload["error"]["code"] == "usage_error"
     assert secret not in result.stdout
     assert secret not in result.stderr
 

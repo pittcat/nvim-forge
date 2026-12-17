@@ -84,6 +84,21 @@ class GitAdapter(Adapter):
     def status_porcelain(self, cwd: Path, *, env: Mapping[str, str] | None = None) -> CommandResult:
         return self._run(cwd, ["status", "--porcelain"], env=env, timeout=30)
 
+    def tag_exists(self, cwd: Path, tag: str, *, env: Mapping[str, str] | None = None) -> bool:
+        if not tag or tag.startswith("-") or "\n" in tag or "\r" in tag or "\x00" in tag:
+            return False
+        result = self._run(
+            cwd,
+            ["rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
+            env=env,
+            timeout=20,
+        )
+        return result.ok
+
+    def is_work_tree_dirty(self, cwd: Path, *, env: Mapping[str, str] | None = None) -> bool:
+        result = self.status_porcelain(cwd, env=env)
+        return result.ok and bool(result.stdout.strip())
+
     def clone(
         self,
         url: str,

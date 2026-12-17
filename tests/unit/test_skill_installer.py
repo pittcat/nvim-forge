@@ -355,3 +355,44 @@ def test_uninstall_requires_manifest_and_never_follows_symlinks(tmp_path: Path) 
     assert "references/cli.md" in result["kept_modified"]
     assert outside.read_text(encoding="utf-8") == "secret\n"
     assert recorded.is_symlink()
+
+
+def test_skill_export_zip_is_standalone_deterministic_and_refuses_overwrite(
+    tmp_path: Path,
+) -> None:
+    from nvim_forge.workflows.skill import run_skill_export
+
+    dest = tmp_path / "out" / "nvim-forge-skill.zip"
+    exported = run_skill_export(dest)
+    assert exported.ok
+    assert exported.data is not None
+    assert dest.is_file()
+    first = dest.read_bytes()
+    assert exported.data["sha256"] == __import__("hashlib").sha256(first).hexdigest()
+    assert exported.data["purpose"] == "global-skill-archive"
+    assert exported.data["version"] == __version__
+    assert len(exported.data["files"]) == 9
+
+    with zipfile.ZipFile(dest) as archive:
+        names = sorted(archive.namelist())
+        assert f"{SKILL_NAME}/SKILL.md" in names
+        assert f"{SKILL_NAME}/{MANIFEST_NAME}" in names
+        for ref in REQUIRED_REFERENCES:
+            assert f"{SKILL_NAME}/{ref}" in names
+        manifest = json.loads(archive.read(f"{SKILL_NAME}/{MANIFEST_NAME}"))
+        assert manifest["skill"] == SKILL_NAME
+        assert manifest["version"] == __version__
+        assert len(manifest["files"]) == 9
+        extracted = tmp_path / "extracted"
+        archive.extractall(extracted)
+    skill_md = (extracted / SKILL_NAME / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: nvim-forge" in skill_md
+
+    before = dest.read_bytes()
+    with pytest.raises(ProjectExistsError):
+        run_skill_export(dest)
+    assert dest.read_bytes() == before
+
+    again = run_skill_export(dest, overwrite=True)
+    assert again.ok
+    assert dest.read_bytes() == first

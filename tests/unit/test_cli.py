@@ -8,7 +8,6 @@ import pytest
 from nvim_forge import __version__
 from nvim_forge.cli import main
 from nvim_forge.errors import (
-    EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,
     ForgeError,
@@ -50,17 +49,11 @@ def test_unknown_command_is_usage_error(capsys) -> None:
     assert "No such command" in err
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["publish"],
-    ],
-)
-def test_unimplemented_commands_fail_loudly(capsys, argv: list[str]) -> None:
-    code, out, err = _capture(capsys, argv)
-    assert code == EXIT_ERROR
+def test_publish_outside_project_is_usage_error(capsys) -> None:
+    code, out, err = _capture(capsys, ["publish"])
+    assert code == EXIT_USAGE
     assert out == ""
-    assert "not_implemented" in err
+    assert "not a Neovim plugin project" in err
 
 
 def test_skill_list_json_works(capsys) -> None:
@@ -72,16 +65,16 @@ def test_skill_list_json_works(capsys) -> None:
     assert err == ""
 
 
-def test_unimplemented_json_error_envelope(capsys) -> None:
+def test_publish_json_error_envelope(capsys) -> None:
     code, out, err = _capture(capsys, ["publish", "--json"])
-    assert code == EXIT_ERROR
+    assert code == EXIT_USAGE
     payload = json.loads(out)
     assert payload["schema_version"] == "nvim-forge/v1"
     assert payload["command"] == "publish"
     assert payload["status"] == "error"
     assert payload["data"] is None
-    assert payload["error"]["code"] == "not_implemented"
-    assert "not_implemented" in err
+    assert payload["error"]["code"] == "usage_error"
+    assert err.strip() != ""
 
 
 def test_usage_error_json_envelope(capsys) -> None:

@@ -11,9 +11,9 @@ nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
 nvim-forge check [--json]
 nvim-forge fmt [--check]
 nvim-forge docs [--check]
-nvim-forge build [--json]
-nvim-forge publish [--dry-run] [--execute] [--json]
-nvim-forge skill list|show NAME|install --target-dir DIR [--dry-run]|uninstall --target-dir DIR
+nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]
+nvim-forge skill list|show NAME|install --target-dir DIR [--dry-run]|uninstall --target-dir DIR|export --output FILE [--force]
 ```
 
 Global flags: `--version`, `--verbose` (tracebacks for unexpected errors).
@@ -47,3 +47,6 @@ Global flags: `--version`, `--verbose` (tracebacks for unexpected errors).
 `nvim-forge skill ...` manages only the optional global `nvim-forge` skill into
 an explicit `--target-dir`. It is distinct from `nvim-mcp skills ...` (upstream
 project skills). `new`/`init` never install the global Forge skill.
+`skill export --output FILE` writes a standalone deterministic zip (fixed
+timestamps, `nvim-forge/` tree plus `.nvim-forge-manifest.json` with version,
+file hashes); it refuses to overwrite unless `--force`.

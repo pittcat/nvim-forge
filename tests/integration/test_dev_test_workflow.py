@@ -98,7 +98,7 @@ def tool_paths() -> dict[str, str]:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": _require("nvim-mcp"),
+        "nvim_mcp": shutil.which("nvim-mcp") or "",
     }
 
 
@@ -114,6 +114,28 @@ def synced_project(tmp_path: Path, tool_paths: dict[str, str]) -> Path:
     sync = LuxAdapter(tool_paths["lx"], env=env, timeout=240).sync(project)
     assert sync.ok, sync.summary()
     assert (project / "lux.lock").is_file()
+    git = tool_paths["git"]
+    for args in (
+        ["init", "-q"],
+        ["add", "-A"],
+        [
+            "-c",
+            "user.name=Forge Test",
+            "-c",
+            "user.email=forge@example.invalid",
+            "commit",
+            "-qm",
+            "test snapshot",
+        ],
+        ["tag", "v0.1.0"],
+    ):
+        result = CommandRunner().run(
+            [git, *args],
+            cwd=project,
+            env=minimal_env(dict(os.environ)),
+            timeout=30,
+        )
+        assert result.ok, result.stderr
     return project
 
 
@@ -268,7 +290,7 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": _require("nvim-mcp"),
+        "nvim_mcp": shutil.which("nvim-mcp") or "",
     }
     temp_root = tmp_path / "worktmp"
     temp_root.mkdir()
@@ -303,7 +325,14 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
     build = run_build(config)
     assert build.ok, build.message
     assert build.data is not None
-    assert build.data["stage"] == "validation"
+    assert build.data["stage"] == "build"
+    assert build.data["package"] == "workflow"
+    assert [item["purpose"] for item in build.data["artifacts"]] == [
+        "luarocks-rockspec",
+        "source-archive",
+    ]
+    assert (project / "dist" / "manifest.json").is_file()
+    assert build.data["manifest_sha256"]
 
     tags_path = project / "doc" / "tags"
     tags_path.unlink(missing_ok=True)
@@ -348,7 +377,7 @@ def test_real_stylua_fmt_workflow(tmp_path: Path) -> None:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": _require("nvim-mcp"),
+        "nvim_mcp": shutil.which("nvim-mcp") or "",
     }
     config = _base_config(tmp_path, tool_paths)
     assert run_new(config, name="fmtcheck.nvim", path=tmp_path, no_mcp=True).ok
@@ -423,7 +452,9 @@ def test_real_cli_subprocess_workflows(synced_project: Path, tool_paths: dict[st
 
     build = run_cli("build", "--json")
     assert build.returncode == 0, build.stderr
-    assert json.loads(build.stdout)["data"]["stage"] == "validation"
+    build_payload = json.loads(build.stdout)
+    assert build_payload["data"]["stage"] == "build"
+    assert len(build_payload["data"]["artifacts"]) == 2
 
     if stylua:
         fmt_check = run_cli("fmt", "--check")
