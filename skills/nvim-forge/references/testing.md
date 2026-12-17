@@ -20,3 +20,37 @@
 - `--keep-artifacts` preserves `runner-report.json` and `test.log` in the
   sandbox; otherwise sandbox is cleaned and failure details appear in
   diagnostics/JSON.
+
+## Safe headless validation checks
+
+Ad-hoc headless checks must end explicitly on both success and failure. Use a
+wrapper that protects loading and execution, writes errors to stderr and exits
+with `cquit 1`; on success it runs `qa!`:
+
+```lua
+local script = _G.arg and _G.arg[1]
+local ok, err = pcall(function()
+  assert(script, "missing script path argument")
+  local chunk, load_err = loadfile(script)
+  if not chunk then error(load_err, 0) end
+  return chunk()
+end)
+if ok then
+  vim.cmd("qa!")
+else
+  io.stderr:write("headless validation failed: " .. tostring(err) .. "\n")
+  io.stderr:flush()
+  vim.cmd("cquit 1")
+end
+```
+
+Run `nvim --headless -u tests/minimal_init.lua -l wrapper.lua <script.lua>`
+from an outer process with explicit argv, cwd, minimal env, its own process
+group and a timeout. A normal script returns 0; load errors and assertion
+errors exit non-zero promptly while keeping the `file:line` location in stderr.
+On timeout terminate the process group first, then bounded force-kill and wait
+for reaping, and finally remove only this run's temporary directory. Check
+that no wrapper, child Neovim or temp directory from the run remains; an
+unrelated working Neovim instance must stay alive. The acceptance plan's
+isolated consumer stage repeats these checks around the client Bash timeout
+(P2-4).

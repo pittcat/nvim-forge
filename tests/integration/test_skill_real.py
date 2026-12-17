@@ -145,6 +145,11 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
     assert "existing_rockspec_preserved" in installed_release
     assert "source_owner_placeholder" in installed_templates_ref
     assert "verify_install_skipped" in installed_templates_ref
+    installed_testing = (skill_dir / "references" / "testing.md").read_text(encoding="utf-8")
+    compact_testing = " ".join(installed_testing.split())
+    assert "cquit 1" in compact_testing
+    assert "own process group" in compact_testing
+
     unchanged = _run_cli(["skill", "install", "--target-dir", str(target), "--json"], cwd=tmp_path)
     assert unchanged.returncode == 0, unchanged.stderr
     assert json.loads(unchanged.stdout)["data"]["status"] == "unchanged"

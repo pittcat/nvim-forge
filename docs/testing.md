@@ -156,6 +156,25 @@ project root from its own path, so it works from any cwd.
   `source_owner_placeholder` is a separate warning that replacing `OWNER` does
   not lift.
 
+## Safe headless validation checks
+
+Ad-hoc headless checks should use the `wrapper.lua` entry documented in
+`skills/nvim-forge/references/testing.md`: protect `loadfile` and execution
+with `pcall`, write errors to stderr and exit with `cquit 1`, and exit `qa!` on
+success. Launch with explicit argv/cwd/env in its own process group and a
+timeout; on timeout terminate the group, bounded force-kill and reap, then
+remove only this run's temporary directory. Real-subprocess coverage lives in
+`tests/integration/test_headless_validation.py`.
+
+### `nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]`
+- Default dry-run reports version, targets, planned argv commands and verified
+  artifacts; no network/file/command side effects.
+- `--execute` without `--confirm` → exit 2 `confirmation_required`;
+  `--execute --confirm` → exit 5 `publish_not_performed` (real uploads
+  intentionally disabled; no side effects).
+- Git-only projects block the LuaRocks target; explicit `--target luarocks`
+  fails `publish_restricted` (exit 5).
+
 ## Environment variables
 
 | Variable | Purpose |

@@ -210,3 +210,29 @@ def test_bundled_skill_release_docs_cover_delivery_conventions() -> None:
         "*.rockspec",
     ):
         assert needle in compact_release_docs, needle
+
+
+@pytest.mark.parametrize("template_id", ["basic", "library", "tui", "rpc", "agent"])
+def test_debugging_rules_cover_safe_headless_validation_entry(template_id: str) -> None:
+    manifest = load_template(template_id)
+    rendered = render_project(manifest, normalize_names("debug-safety.nvim"))
+    rules = {item.path: item.content for item in rendered.files}[".agents/rules/debugging.md"]
+    compact = " ".join(rules.split())
+
+    assert "## 4. Safe headless validation scripts" in rules
+    assert "cquit 1" in compact and "qa!" in compact
+    assert "own process group" in compact
+    assert "force-kill it after a bounded grace period" in compact
+    assert "temp directory from this run remains" in compact
+    assert "{{" not in rules and "{%" not in rules
+
+
+def test_bundled_skill_testing_doc_covers_safe_headless_wrapper() -> None:
+    skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
+    testing = (skill_root / "references" / "testing.md").read_text(encoding="utf-8")
+    compact_testing = " ".join(testing.split())
+
+    assert "cquit 1" in compact_testing
+    assert "own process group" in compact_testing
+    assert "force-kill" in compact_testing
+    assert "temporary directory" in compact_testing
