@@ -7,7 +7,10 @@ generated file manifest. All templates share the same project-level contract:
 local project skills via `nvim-mcp` (`.agents/skills/`, `.claude/skills/`),
 `.mcp.json` + `.codex/config.toml` (unless `--no-mcp`), native `lux.toml` /
 `lux.lock`, `tests/minimal_init.lua`, `scripts/test.lua`, `scripts/dev.lua`,
-`doc/<namespace>.txt`, and no project-level `nvim-forge` skill.
+`doc/<namespace>.txt`, and no project-level `nvim-forge` skill. Generated
+projects also store their template and derived names in `.nvim-forge.json`;
+`init` reuses that metadata, detects older projects safely, or accepts an
+explicit `--template`.
 
 ## Shared template layer
 

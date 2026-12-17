@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nvim_forge.adapters.runner import minimal_env
+from nvim_forge.config import AppConfig
+from nvim_forge.errors import UsageError
 
 PROFILE_DIRS = {"5.1", "5.2", "5.3", "5.4", "5.5", "jit", "jit52"}
 DEP_GROUP_DIRS = {"test_dependencies", "build_dependencies"}
@@ -217,3 +219,11 @@ def find_project_root(start: Path) -> Path:
     if (root / "lux.toml").is_file() or (root / "lua").is_dir() or (root / ".agents").is_dir():
         return root
     raise ValueError(f"not a Neovim plugin project directory: {root}")
+
+
+def resolve_project_root(config: AppConfig) -> Path:
+    """Resolve the current project root or raise the documented usage error."""
+    try:
+        return find_project_root(config.cwd)
+    except ValueError as exc:
+        raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc

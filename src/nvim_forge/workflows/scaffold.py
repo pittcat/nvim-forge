@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import os
 import shutil
+import stat
 import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
 
 from nvim_forge.adapters import GitAdapter, NeovimAdapter, minimal_env
+from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.versions import parse_version, version_at_least
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -19,7 +24,12 @@ from nvim_forge.errors import (
     TemplateError,
     UsageError,
 )
-from nvim_forge.paths import ensure_within_root, resolve_target_directory, safe_join
+from nvim_forge.paths import (
+    atomic_write_bytes,
+    ensure_within_root,
+    resolve_target_directory,
+    safe_join,
+)
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.scaffolding import mcp
 from nvim_forge.scaffolding.manifest import TemplateManifest, list_templates, load_template
@@ -34,8 +44,21 @@ from nvim_forge.scaffolding.validate import (
     validate_rendered_structure,
 )
 
+PROJECT_METADATA = ".nvim-forge.json"
+METADATA_SCHEMA_VERSION = "1"
+_NAMES_FIELDS = (
+    "project_name",
+    "repo_name",
+    "namespace",
+    "module",
+    "plugin_file",
+    "command_name",
+    "rock_package",
+    "entry_module",
+)
 
-def _require_neovim(config: AppConfig) -> NeovimAdapter:
+
+def _require_neovim(config: AppConfig, *, minimum_version: str | None = None) -> NeovimAdapter:
     adapter = NeovimAdapter(config.tools.nvim, env=minimal_env(config.env))
     if not adapter.is_available():
         raise EnvironmentProblemError(
@@ -50,6 +73,17 @@ def _require_neovim(config: AppConfig) -> NeovimAdapter:
             code="nvim_incompatible",
             hint="Install Neovim >= 0.10 with LuaJIT, then retry.",
         )
+    if minimum_version is not None:
+        minimum = parse_version(minimum_version)
+        if minimum is None:
+            raise TemplateError(f"invalid template minimum Neovim version: {minimum_version!r}")
+        if probe.version_tuple is None or not version_at_least(probe.version_tuple, minimum):
+            raise EnvironmentProblemError(
+                f"nvim {probe.version or 'unknown'} is older than template minimum "
+                f"{minimum_version}",
+                code="nvim_incompatible",
+                hint=f"Install Neovim >= {minimum_version} or choose a compatible template.",
+            )
     return adapter
 
 
@@ -108,6 +142,90 @@ def _mcp_result_data(
     return data
 
 
+def _metadata_content(manifest: TemplateManifest, names: ProjectNames) -> str:
+    payload = {
+        "schema_version": METADATA_SCHEMA_VERSION,
+        "generator": f"nvim-forge {GENERATOR_VERSION}",
+        "template": manifest.id,
+        "project_name": names.project_name,
+        "names": names.to_dict(),
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def _metadata_names(payload: dict[str, Any]) -> ProjectNames | None:
+    names = payload.get("names")
+    if not isinstance(names, dict):
+        return None
+    if not all(isinstance(names.get(key), str) and names[key] for key in _NAMES_FIELDS):
+        return None
+    return ProjectNames(**{key: str(names[key]) for key in _NAMES_FIELDS})
+
+
+def _read_project_metadata(root: Path) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    path = root / PROJECT_METADATA
+    if not os.path.lexists(path):
+        return None, []
+    if path.is_symlink() or not path.is_file():
+        return None, [
+            {
+                "path": PROJECT_METADATA,
+                "kind": "path_type_conflict",
+                "message": "project metadata is a symlink or not a regular file",
+            }
+        ]
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, [
+            {
+                "path": PROJECT_METADATA,
+                "kind": "metadata_invalid",
+                "message": f"project metadata is not valid JSON: {exc}",
+            }
+        ]
+    if not isinstance(payload, dict):
+        return None, [
+            {
+                "path": PROJECT_METADATA,
+                "kind": "metadata_invalid",
+                "message": "project metadata must be a JSON object",
+            }
+        ]
+    template_id = payload.get("template")
+    available = {manifest.id for manifest in list_templates()}
+    if not isinstance(template_id, str) or template_id not in available:
+        return None, [
+            {
+                "path": PROJECT_METADATA,
+                "kind": "metadata_invalid",
+                "message": "project metadata has an unknown template identifier",
+            }
+        ]
+    if _metadata_names(payload) is None:
+        return None, [
+            {
+                "path": PROJECT_METADATA,
+                "kind": "metadata_invalid",
+                "message": "project metadata is missing complete project names",
+            }
+        ]
+    return payload, []
+
+
+def _detect_template_id(root: Path, names: ProjectNames) -> str:
+    markers = {
+        "library": "tests/pure_lua_spec.lua",
+        "tui": f"lua/{names.namespace}/panel.lua",
+        "agent": f"lua/{names.namespace}/session.lua",
+        "rpc": f"lua/{names.namespace}/framing.lua",
+    }
+    matches = [template_id for template_id, rel in markers.items() if (root / rel).is_file()]
+    if len(matches) == 1:
+        return matches[0]
+    return "basic"
+
+
 def _new_summary(
     names: ProjectNames, target: Path, files: list[dict[str, str]], dry_run: bool
 ) -> str:
@@ -134,7 +252,7 @@ def run_new(
     manifest = load_template(template)
     base = path if path is not None else config.cwd
     target = resolve_target_directory(base, name)
-    nvim_adapter = _require_neovim(config)
+    nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
     mcp_adapter = None if no_mcp else mcp.precheck_nvim_mcp(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
@@ -142,6 +260,9 @@ def run_new(
     file_entries = [
         {"path": item.path, "role": item.role, "status": "would_create"} for item in rendered.files
     ]
+    file_entries.append(
+        {"path": PROJECT_METADATA, "role": "config", "status": "would_create"}
+    )
     if dry_run:
         mcp_data = _mcp_result_data(
             enabled=not no_mcp,
@@ -181,6 +302,10 @@ def run_new(
     moved = False
     try:
         _write_rendered_files(staging, rendered)
+        metadata_path = safe_join(staging, PROJECT_METADATA)
+        metadata_path.write_text(
+            _metadata_content(manifest, names), encoding="utf-8", newline="\n"
+        )
         mcp_data = _mcp_result_data(
             enabled=not no_mcp,
             installed=False,
@@ -285,46 +410,130 @@ class _Transaction:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.created_files: list[Path] = []
+        self.created_files: dict[Path, tuple[str, int, int]] = {}
         self.created_dirs: list[Path] = []
-        self.backups: dict[Path, bytes] = {}
-        self.skill_dirs: list[tuple[Path, set[str], bool]] = []
+        self.backups: dict[Path, tuple[bytes, str]] = {}
+        self.skill_dirs: list[dict[str, Any]] = []
 
     def _ensure_dir(self, directory: Path) -> None:
         missing: list[Path] = []
         current = directory
-        while not current.exists():
+        while not os.path.lexists(current):
             missing.append(current)
             if current.parent == current:
                 break
             current = current.parent
         for item in reversed(missing):
-            item.mkdir()
+            try:
+                item.mkdir()
+            except FileExistsError:
+                if item.is_symlink() or not item.is_dir():
+                    raise
+                continue
             self.created_dirs.append(item)
+
+    @staticmethod
+    def _same_regular(path: Path, dev: int, ino: int, sha: str) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != (dev, ino):
+            return False
+        try:
+            return hashlib.sha256(path.read_bytes()).hexdigest() == sha
+        except OSError:
+            return False
+
+    @staticmethod
+    def _regular_sha(path: Path) -> str | None:
+        try:
+            info = path.lstat()
+        except OSError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        try:
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            return None
 
     def write_new(self, path: Path, content: str) -> None:
         self._ensure_dir(path.parent)
+        data = content.encode("utf-8")
         try:
-            with path.open("x", encoding="utf-8", newline="\n") as handle:
-                handle.write(content)
+            handle = path.open("x", encoding="utf-8", newline="\n")
         except Exception:
-            path.unlink(missing_ok=True)
+            # Never unlink here: exclusive open failed before this transaction
+            # created anything (for example FileExistsError from a concurrent writer).
             raise
-        self.created_files.append(path)
+        try:
+            with handle:
+                info = os.fstat(handle.fileno())
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except Exception:
+            with contextlib.suppress(OSError):
+                current = path.lstat()
+                if stat.S_ISREG(current.st_mode) and (
+                    current.st_dev,
+                    current.st_ino,
+                ) == (info.st_dev, info.st_ino):
+                    path.unlink()
+            raise
+        self.created_files[path] = (
+            hashlib.sha256(data).hexdigest(),
+            info.st_dev,
+            info.st_ino,
+        )
 
     def write_replace(self, path: Path, content: str) -> None:
         self._ensure_dir(path.parent)
-        existed = path.exists()
+        data = content.encode("utf-8")
+        existed = os.path.lexists(path)
         if existed:
-            self.backups[path] = path.read_bytes()
-        temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-        temp.write_text(content, encoding="utf-8", newline="\n")
-        os.replace(temp, path)
+            self.backups[path] = (path.read_bytes(), hashlib.sha256(data).hexdigest())
+        atomic_write_bytes(path, data, overwrite=True)
         if not existed:
-            self.created_files.append(path)
+            info = path.lstat()
+            self.created_files[path] = (
+                hashlib.sha256(data).hexdigest(),
+                info.st_dev,
+                info.st_ino,
+            )
 
     def record_skill_dir(self, directory: Path, before: set[str], existed: bool) -> None:
-        self.skill_dirs.append((directory, before, existed))
+        self.skill_dirs.append(
+            {
+                "directory": directory,
+                "before": before,
+                "existed": existed,
+                "created": {},
+            }
+        )
+
+    def finish_skill_dir(self, directory: Path) -> None:
+        record = next(
+            (item for item in reversed(self.skill_dirs) if item["directory"] == directory),
+            None,
+        )
+        if record is None or directory.is_symlink() or not directory.is_dir():
+            return
+        before: set[str] = record["before"]
+        created: dict[Path, tuple[str, int, int]] = record["created"]
+        for path in sorted(directory.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(directory).as_posix()
+            if rel in before or rel.split("/", 1)[0] not in EXPECTED_SKILLS:
+                continue
+            try:
+                info = path.lstat()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+            created[path] = (digest, info.st_dev, info.st_ino)
 
     def commit(self) -> None:
         self.created_files.clear()
@@ -333,25 +542,31 @@ class _Transaction:
         self.skill_dirs.clear()
 
     def rollback(self) -> None:
-        for directory, before, existed in reversed(self.skill_dirs):
-            if not directory.exists():
+        for record in reversed(self.skill_dirs):
+            directory: Path = record["directory"]
+            if directory.is_symlink() or not directory.is_dir():
                 continue
-            current = list(directory.rglob("*"))
-            for item in sorted(current, reverse=True):
-                if item.is_file() or item.is_symlink():
-                    rel = str(item.relative_to(directory))
-                    if rel not in before:
-                        item.unlink(missing_ok=True)
-                elif item.is_dir():
-                    with contextlib.suppress(OSError):
-                        item.rmdir()
-            if not existed:
-                shutil.rmtree(directory, ignore_errors=True)
-        for path, data in self.backups.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        for path in reversed(self.created_files):
-            path.unlink(missing_ok=True)
+            for path, (digest, dev, ino) in reversed(list(record["created"].items())):
+                if self._same_regular(path, dev, ino, digest):
+                    path.unlink(missing_ok=True)
+            for item in sorted(
+                (p for p in directory.rglob("*") if p.is_dir() and not p.is_symlink()),
+                key=lambda p: len(p.parts),
+                reverse=True,
+            ):
+                with contextlib.suppress(OSError):
+                    item.rmdir()
+            if not record["existed"]:
+                with contextlib.suppress(OSError):
+                    directory.rmdir()
+        for path, (data, written_sha) in self.backups.items():
+            if self._regular_sha(path) == written_sha:
+                with contextlib.suppress(OSError):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_write_bytes(path, data, overwrite=True)
+        for path, (digest, dev, ino) in reversed(list(self.created_files.items())):
+            if self._same_regular(path, dev, ino, digest):
+                path.unlink(missing_ok=True)
         for directory in sorted(set(self.created_dirs), key=lambda p: len(p.parts), reverse=True):
             with contextlib.suppress(OSError):
                 directory.rmdir()
@@ -362,6 +577,7 @@ def run_init(
     config: AppConfig,
     *,
     path: Path | None = None,
+    template: str | None = None,
     no_mcp: bool = False,
     dry_run: bool = False,
 ) -> Result[dict[str, Any]]:
@@ -370,15 +586,29 @@ def run_init(
     if not root_path.exists() or not root_path.is_dir():
         raise UsageError(f"project directory does not exist or is not a directory: {root_path}")
     root = root_path.resolve()
-    name = _infer_existing_name(root)
-    names = normalize_names(name)
-    manifest = load_template("basic")
-    nvim_adapter = _require_neovim(config)
+    metadata, metadata_conflicts = _read_project_metadata(root)
+    if template is not None:
+        template_id = template
+    elif metadata is not None:
+        template_id = str(metadata["template"])
+    else:
+        template_id = "basic"
+    if metadata is not None:
+        stored_names = _metadata_names(metadata)
+        assert stored_names is not None
+        names = stored_names
+    else:
+        name = _infer_existing_name(root)
+        names = normalize_names(name)
+    if template is None and metadata is None:
+        template_id = _detect_template_id(root, names)
+    manifest = load_template(template_id)
+    nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
     mcp_adapter = None if no_mcp else mcp.precheck_nvim_mcp(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
 
-    conflicts: list[dict[str, str]] = []
+    conflicts: list[dict[str, str]] = list(metadata_conflicts)
     file_entries: list[dict[str, str]] = []
     creates: list[tuple[str, str, str]] = []  # path, content, role
     config_updates: list[tuple[str, str]] = []
@@ -522,19 +752,24 @@ def run_init(
                 existed = directory.is_dir()
                 before = mcp.snapshot_files(directory)
                 tx.record_skill_dir(directory, before, existed)
-                if skill_creates.get(rel):
-                    result = mcp_adapter.install_skills(directory)
-                    if not result.ok:
-                        combined = f"{result.stdout}\n{result.stderr}".lower()
-                        if result.returncode == 1 and "conflict" in combined:
-                            raise ScaffoldConflictError(
-                                f"nvim-mcp reported conflicting files under {rel}",
-                                details={"conflicts": [{"path": rel, "kind": "skill_conflict"}]},
+                try:
+                    if skill_creates.get(rel):
+                        result = mcp_adapter.install_skills(directory)
+                        if not result.ok:
+                            combined = f"{result.stdout}\n{result.stderr}".lower()
+                            if result.returncode == 1 and "conflict" in combined:
+                                raise ScaffoldConflictError(
+                                    f"nvim-mcp reported conflicting files under {rel}",
+                                    details={
+                                        "conflicts": [{"path": rel, "kind": "skill_conflict"}]
+                                    },
+                                )
+                            raise EnvironmentProblemError(
+                                f"failed to install skills into {rel}: {result.summary()}",
+                                code="skill_install_failed",
                             )
-                        raise EnvironmentProblemError(
-                            f"failed to install skills into {rel}: {result.summary()}",
-                            code="skill_install_failed",
-                        )
+                finally:
+                    tx.finish_skill_dir(directory)
                 hashes = mcp.expected_skill_hashes(directory)
                 if not hashes:
                     raise TemplateError(f"skills directory {rel} is empty after install")

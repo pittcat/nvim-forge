@@ -2,7 +2,7 @@
 
 ```text
 nvim-forge new NAME [--template basic|library|tui|agent|rpc] [--path DIR] [--no-mcp] [--dry-run] [--json]
-nvim-forge init [--path DIR] [--no-mcp] [--dry-run] [--json]
+nvim-forge init [--path DIR] [--template basic|library|tui|agent|rpc] [--no-mcp] [--dry-run] [--json]
 nvim-forge templates [--json]
 nvim-forge doctor [--json]
 nvim-forge bootstrap [--dry-run] [--execute --tool lx --target-dir DIR] [--json]
@@ -31,7 +31,9 @@ Global flags: `--version`, `--verbose` (tracebacks for unexpected errors).
 ## Path and name rules
 
 - `new --path DIR` is the parent directory (target `DIR/NAME`); `init --path
-  DIR` is the existing project directory.
+  DIR` is the existing project directory. Generated projects store their
+  template and names in `.nvim-forge.json`; `init` reuses that metadata,
+  detects older templates safely, or accepts an explicit `--template`.
 - Names are one safe path component; traversal, separators, Windows reserved
   names, trailing dot/space, control chars and non-ASCII names (for generated
   Lua identifiers) are rejected. `new` refuses existing targets; `--dry-run`

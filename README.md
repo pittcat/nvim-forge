@@ -44,9 +44,11 @@ uv run nvim-forge new awesome.nvim --template basic --path ./projects
 # Skip MCP configs/skills (they can be added later with default init):
 uv run nvim-forge new awesome.nvim --no-mcp
 
-# Add missing engineering files to an existing plugin (never overwrites):
+# Add missing engineering files to an existing plugin (never overwrites).
+# Generated projects record their template and names in .nvim-forge.json;
+# older projects are detected safely or selected explicitly with --template:
 uv run nvim-forge init
-uv run nvim-forge init --path ./existing.nvim --dry-run
+uv run nvim-forge init --path ./existing.nvim --template tui --dry-run
 
 # List templates and capability requirements:
 uv run nvim-forge templates --json
@@ -139,7 +141,7 @@ for the validated MCP sandbox workflow and client verification status.
 
 ```text
 nvim-forge new NAME [--template basic] [--path DIR] [--no-mcp] [--dry-run] [--json]
-nvim-forge init [--path DIR] [--no-mcp] [--dry-run] [--json]
+nvim-forge init [--path DIR] [--template ID] [--no-mcp] [--dry-run] [--json]
 nvim-forge templates [--json]
 nvim-forge doctor [--json]
 nvim-forge bootstrap [--dry-run] [--json]

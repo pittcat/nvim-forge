@@ -10,6 +10,7 @@ Rules enforced here:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 from collections.abc import Generator
@@ -151,6 +152,41 @@ def ensure_within_root(root: str | os.PathLike[str], candidate: str | os.PathLik
     if not resolved.is_relative_to(root_path):
         raise PathSafetyError(f"path escapes project root: {candidate}")
     return resolved
+
+
+def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, *, overwrite: bool = True) -> Path:
+    """Write ``data`` through an exclusively created sibling temp file descriptor.
+
+    Replacement never follows a symlink at ``path``: ``os.replace`` swaps the
+    directory entry itself. When ``overwrite`` is false, the destination is
+    published with a hard link so an existing file (including a dangling
+    symlink) is never replaced and no partial file becomes visible.
+    """
+    target = Path(path)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.tmp-", dir=str(target.parent))
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if overwrite:
+            os.replace(temp, target)
+        else:
+            try:
+                os.link(temp, target)
+            except FileExistsError as exc:
+                raise ProjectExistsError(
+                    f"refusing to overwrite existing file: {target}",
+                ) from exc
+            except OSError as exc:
+                raise PathSafetyError(f"cannot publish new file {target}: {exc}") from exc
+            temp.unlink()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
+    return target
 
 
 @contextmanager

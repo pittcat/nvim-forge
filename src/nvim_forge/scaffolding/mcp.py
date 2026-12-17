@@ -294,10 +294,3 @@ def install_project_skills(
                 details={"problems": problems},
             )
     return results
-
-
-def write_file_atomic(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    temp.write_text(content, encoding="utf-8", newline="\n")
-    os.replace(temp, path)

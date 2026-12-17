@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +21,7 @@ from nvim_forge.errors import (
     TemplateError,
     UsageError,
 )
-from nvim_forge.paths import validate_relative_path
+from nvim_forge.paths import atomic_write_bytes, validate_relative_path
 
 SKILL_NAME = "nvim-forge"
 MANIFEST_NAME = ".nvim-forge-manifest.json"
@@ -177,25 +178,39 @@ def create_skill_zip(dest: str | os.PathLike[str], *, overwrite: bool = False) -
     """Create a standalone reproducible zip containing the complete skill tree + manifest."""
     bundle = load_bundle()
     destination = Path(dest).expanduser()
-    if destination.exists() and not overwrite:
+    if os.path.lexists(destination) and not overwrite:
         raise ProjectExistsError(f"refusing to overwrite existing skill archive: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temp = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
     entries = [(item.path, item.data) for item in bundle.files]
     entries.append((MANIFEST_NAME, bundle.manifest_bytes()))
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.tmp-", dir=str(destination.parent)
+    )
+    temp = Path(temp_name)
     try:
-        with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for rel_path, data in sorted(entries):
-                info = zipfile.ZipInfo(f"{SKILL_NAME}/{rel_path}")
-                info.date_time = (2026, 1, 1, 0, 0, 0)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, data)
-        if destination.exists():
-            destination.unlink()
-        os.replace(temp, destination)
-    except Exception:
-        temp.unlink(missing_ok=True)
+        with os.fdopen(fd, "wb") as handle:
+            with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for rel_path, data in sorted(entries):
+                    info = zipfile.ZipInfo(f"{SKILL_NAME}/{rel_path}")
+                    info.date_time = (2026, 1, 1, 0, 0, 0)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o644 << 16
+                    archive.writestr(info, data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if overwrite:
+            os.replace(temp, destination)
+        else:
+            try:
+                os.link(temp, destination)
+            except FileExistsError as exc:
+                raise ProjectExistsError(
+                    f"refusing to overwrite existing skill archive: {destination}"
+                ) from exc
+            temp.unlink()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
         raise
     digest = hashlib.sha256(destination.read_bytes()).hexdigest()
     return {
@@ -382,17 +397,15 @@ def plan_install(
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
-    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    temp.write_bytes(data)
-    os.replace(temp, path)
+    atomic_write_bytes(path, data, overwrite=True)
 
 
 class _SkillTransaction:
     def __init__(self, target_dir: Path) -> None:
         self.target_dir = target_dir
-        self.created_files: list[Path] = []
+        self.created_files: dict[Path, str] = {}
         self.created_dirs: list[Path] = []
-        self.backups: dict[Path, bytes] = {}
+        self.backups: dict[Path, tuple[bytes, str]] = {}
 
     def ensure_dir(self, directory: Path) -> None:
         if directory.exists():
@@ -408,20 +421,31 @@ class _SkillTransaction:
             item.mkdir()
             self.created_dirs.append(item)
 
+    @staticmethod
+    def _current_sha(path: Path) -> str | None:
+        if path.is_symlink() or not path.is_file():
+            return None
+        try:
+            return _sha256_bytes(path.read_bytes())
+        except OSError:
+            return None
+
     def write(self, path: Path, data: bytes, *, existed: bool) -> None:
         self.ensure_dir(path.parent)
         if existed:
-            self.backups[path] = path.read_bytes()
+            self.backups[path] = (path.read_bytes(), _sha256_bytes(data))
         _write_atomic(path, data)
         if not existed:
-            self.created_files.append(path)
+            self.created_files[path] = _sha256_bytes(data)
 
     def rollback(self) -> None:
-        for path, data in self.backups.items():
-            with contextlib.suppress(OSError):
-                _write_atomic(path, data)
-        for path in reversed(self.created_files):
-            path.unlink(missing_ok=True)
+        for path, (data, written_sha) in self.backups.items():
+            if self._current_sha(path) == written_sha:
+                with contextlib.suppress(OSError):
+                    _write_atomic(path, data)
+        for path, written_sha in reversed(list(self.created_files.items())):
+            if self._current_sha(path) == written_sha:
+                path.unlink(missing_ok=True)
         for directory in sorted(set(self.created_dirs), key=lambda p: len(p.parts), reverse=True):
             with contextlib.suppress(OSError):
                 directory.rmdir()

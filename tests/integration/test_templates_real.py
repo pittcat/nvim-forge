@@ -18,7 +18,7 @@ from nvim_forge.scaffolding.manifest import load_template
 from nvim_forge.scaffolding.mcp import expected_skill_hashes
 from nvim_forge.scaffolding.naming import normalize_names
 from nvim_forge.workflows.checks import run_check
-from nvim_forge.workflows.scaffold import run_new
+from nvim_forge.workflows.scaffold import run_init, run_new
 from nvim_forge.workflows.test_runner import run_test
 
 pytestmark = pytest.mark.real_tools
@@ -702,3 +702,74 @@ def test_all_templates_default_and_no_mcp_generation_contracts(
         names = normalize_names(f"{template_id}-default.nvim")
         assert lua_dirs == [names.namespace]
         assert not (project / ".lux").exists()
+
+
+def _tree_hashes(root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    }
+
+
+def test_all_templates_init_twice_fills_missing_and_is_idempotent(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    parent = tmp_path / "init matrix"
+    parent.mkdir()
+    config = _config(tmp_path, tool_paths)
+    for template_id in ("basic", "library", "tui", "agent", "rpc"):
+        name = f"{template_id}-init.nvim"
+        created = run_new(config, name=name, template=template_id, path=parent, no_mcp=True)
+        assert created.ok, (template_id, created.message)
+        project = parent / name
+        names = normalize_names(name)
+        manifest = load_template(template_id)
+        business = {
+            entry.output.replace("{{ namespace }}", names.namespace): hashlib.sha256(
+                (project / entry.output.replace("{{ namespace }}", names.namespace)).read_bytes()
+            ).hexdigest()
+            for entry in manifest.files
+            if entry.role in {"implementation", "config"}
+        }
+        before = _tree_hashes(project)
+
+        first = run_init(config, path=project)
+        assert first.ok, (template_id, first.message)
+        assert first.data is not None
+        assert first.data["template"] == template_id
+        for rel, digest in business.items():
+            assert hashlib.sha256((project / rel).read_bytes()).hexdigest() == digest, (
+                template_id,
+                rel,
+            )
+        _verify_contract(project, template_id, name, mcp_enabled=True)
+        assert _tree_hashes(project) != before
+        for entry in manifest.files:
+            rel = entry.output.replace("{{ namespace }}", names.namespace)
+            if rel in business:
+                assert (
+                    hashlib.sha256((project / rel).read_bytes()).hexdigest() == business[rel]
+                )
+
+        after_first = _tree_hashes(project)
+        second = run_init(config, path=project)
+        assert second.ok, (template_id, second.message)
+        assert second.data is not None
+        assert all(
+            item["status"] in {"unchanged", "preserved"} for item in second.data["files"]
+        )
+        assert _tree_hashes(project) == after_first
+
+        # Simulate an older project without metadata: detection must still pick the template.
+        metadata = project / ".nvim-forge.json"
+        assert metadata.is_file()
+        metadata.unlink()
+        expected_without_metadata = {
+            key: value for key, value in after_first.items() if key != ".nvim-forge.json"
+        }
+        legacy = run_init(config, path=project)
+        assert legacy.ok, (template_id, legacy.message)
+        assert legacy.data is not None
+        assert legacy.data["template"] == template_id
+        assert _tree_hashes(project) == expected_without_metadata

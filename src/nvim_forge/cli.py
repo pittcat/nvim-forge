@@ -137,6 +137,14 @@ def init_command(
         Path | None,
         typer.Option("--path", help="Existing project directory (default: cwd)."),
     ] = None,
+    template: Annotated[
+        str | None,
+        typer.Option(
+            "--template",
+            "-t",
+            help="Template ID for projects without metadata (default: detected or basic).",
+        ),
+    ] = None,
     no_mcp: Annotated[
         bool,
         typer.Option("--no-mcp", help="Skip nvim-mcp client configs and project skills."),
@@ -154,6 +162,7 @@ def init_command(
         return run_init(
             AppConfig.from_environment(cwd=Path.cwd()),
             path=path,
+            template=template,
             no_mcp=no_mcp,
             dry_run=dry_run,
         )
