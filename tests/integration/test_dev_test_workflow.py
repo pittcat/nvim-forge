@@ -416,6 +416,28 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
     assert after == before, "Phase 04 workflows modified user configuration directories"
 
 
+def test_real_docs_special_filename_has_no_extra_side_effects(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    config = _base_config(tmp_path, tool_paths)
+    created = run_new(config, name="docargs.nvim", path=tmp_path, no_mcp=True)
+    assert created.ok, created.message
+    project = tmp_path / "docargs.nvim"
+    weird = project / "doc" / '00 "quote" | semicolon;.txt'
+    weird.write_text("*weird-help*\n", encoding="utf-8")
+    project_config = dataclasses.replace(config, cwd=project)
+    result = run_docs(project_config, check=False)
+    assert result.exit_code in {0, 1}
+    assert not (project / "pwned").exists()
+    assert not (tmp_path / "pwned").exists()
+    assert weird.is_file()
+    assert (project / "doc" / "tags").is_file()
+    if result.exit_code != 0:
+        assert any(d.code == "help_lookup_failed" for d in result.diagnostics)
+    check = run_docs(project_config, check=True)
+    assert check.exit_code in {0, 1}
+
+
 def test_real_stylua_fmt_workflow(tmp_path: Path) -> None:
     stylua = _optional_tool("stylua", "NVIM_FORGE_STYLUA")
     if not stylua:
