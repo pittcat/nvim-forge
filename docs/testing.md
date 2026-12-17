@@ -226,3 +226,17 @@ project root from its own path, so it works from any cwd.
 - CI YAML: `.github/workflows/ci.yml`, `.github/workflows/release.yml`; tool
   installer scripts `.github/scripts/install-tools.{sh,ps1}` and composite
   action `.github/actions/setup-tools/action.yml`.
+
+
+## Phase 08 acceptance and defect regression
+
+- `tests/integration/test_scaffold_basic.py::test_new_permission_denied_parent_reports_clean_error`
+  covers D-01: `new` into an unwritable parent fails with structured
+  `target_not_writable` (exit 2) and writes nothing.
+- `tests/unit/test_template_catalog.py::test_readmes_document_native_release_steps_without_forge`
+  covers D-02/D-03: every template README documents native release steps
+  (`git tag`, `lx generate-rockspec`, local consumer verification or Git-only
+  limitation) with no `lsx` typo.
+- Full acceptance evidence (13 scenarios, commands, checks, JUnit/log outputs)
+  is under `reports/acceptance/`; summary in `reports/08-REPORT.md` and
+  `reports/FINAL_REPORT.md`.

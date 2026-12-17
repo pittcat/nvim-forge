@@ -43,3 +43,11 @@ never generated project `.lux` trees; every job runs a fresh `lx sync`.
 - Workflow YAML parses with PyYAML, but GitHub Actions execution, macOS/Windows
   provisioning, minimum Neovim jobs, and Windows PowerShell installer are
   **unverified** in this phase.
+
+
+## Phase 08 acceptance status (2026-12-17)
+
+- Linux x86_64: all 13 acceptance scenarios executed and passed; full Python
+  regression **249 passed** (unit/integration/e2e).
+- macOS / Windows: **BLOCKED / unverified** (not executed locally); CI YAML
+  remains the planned verification path.

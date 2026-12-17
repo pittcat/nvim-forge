@@ -161,7 +161,8 @@ and nothing was pushed). YAML was parsed/validated locally and the Linux
 installer script was executed with real downloads/checksums for Neovim
 0.13.0 + Lux 0.55.10 + StyLua 2.7.0, but macOS/Windows provisioning and the
 Neovim minimum-version jobs remain **unverified** until CI runs. See
-[reports/07-REPORT.md](../reports/07-REPORT.md).
+[reports/07-REPORT.md](../reports/07-REPORT.md) and the Phase 08 acceptance
+evidence in [reports/FINAL_REPORT.md](../reports/FINAL_REPORT.md).
 
 ### CI troubleshooting
 
