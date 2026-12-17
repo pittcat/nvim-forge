@@ -9,8 +9,13 @@
 | 05 Templates | PASS | [05-REPORT.md](05-REPORT.md) |
 | 06 Agent Skill | PASS | [06-REPORT.md](06-REPORT.md) |
 | 07 Package/Release | PASS | [07-REPORT.md](07-REPORT.md) |
-| 08 Final Acceptance | PENDING | - |
+| 08 Final Acceptance | PASS | [08-REPORT.md](08-REPORT.md) · [FINAL_REPORT.md](FINAL_REPORT.md) |
 
 ## 当前阶段
 
-Phase 07 完成（本地发布准备通过；GitHub Actions 与 macOS/Windows 运行标记 BLOCKED/未验证），待 commit 后进入 Phase 08。
+Phase 01–08 全部完成，最终验收 **PASS**（Linux 13/13 场景，全量 249 passed）。
+
+- 最终交付报告：[FINAL_REPORT.md](FINAL_REPORT.md)
+- 验收证据：`reports/acceptance/`
+- 状态：**发布准备完成**（未 push、未上传 PyPI/LuaRocks、未实际发布）
+- 未验证项：GitHub Actions 未执行，macOS/Windows 与 Neovim 最小版本矩阵待 CI 确认；Agent 客户端内工具调用/Skill 自动加载为 client-unverified。
