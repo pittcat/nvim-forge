@@ -15,9 +15,10 @@ def ensure_bare_repo(root: Path, name: str, url: str, tags: list[str], timeout: 
     git = shutil.which("git")
     if not git:
         raise RuntimeError("git executable not found")
-    if repo.exists():
-        shutil.rmtree(repo)
-    repo.mkdir(parents=True)
+    temp_repo = root / f".{name}.tmp-{os.getpid()}-{id(tags)}"
+    if temp_repo.exists():
+        shutil.rmtree(temp_repo)
+    temp_repo.mkdir(parents=True)
     env = dict(os.environ)
     for key in (
         "HTTP_PROXY",
@@ -31,31 +32,40 @@ def ensure_bare_repo(root: Path, name: str, url: str, tags: list[str], timeout: 
     ):
         env.pop(key, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
-    subprocess.run([git, "init", "-q", "--bare", str(repo)], check=True, timeout=timeout)
-    for tag in tags:
-        result = subprocess.run(
-            [
-                git,
-                "--git-dir",
-                str(repo),
-                "fetch",
-                "--no-tags",
-                url,
-                f"+refs/tags/{tag}:refs/tags/{tag}",
-            ],
-            env=env,
+    try:
+        subprocess.run(
+            [git, "init", "-q", "--bare", str(temp_repo)], check=True, timeout=timeout
+        )
+        for tag in tags:
+            result = subprocess.run(
+                [
+                    git,
+                    "--git-dir",
+                    str(temp_repo),
+                    "fetch",
+                    "--no-tags",
+                    url,
+                    f"+refs/tags/{tag}:refs/tags/{tag}",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"failed to mirror {url} tag {tag}: {result.stderr[-500:]}")
+        subprocess.run(
+            [git, "--git-dir", str(temp_repo), "symbolic-ref", "HEAD", "refs/heads/main"],
             capture_output=True,
-            text=True,
-            timeout=timeout,
             check=False,
         )
-        if result.returncode != 0:
-            raise RuntimeError(f"failed to mirror {url} tag {tag}: {result.stderr[-500:]}")
-    subprocess.run(
-        [git, "--git-dir", str(repo), "symbolic-ref", "HEAD", "refs/heads/main"],
-        capture_output=True,
-        check=False,
-    )
+        if repo.exists():
+            shutil.rmtree(repo)
+        temp_repo.rename(repo)
+    except BaseException:
+        shutil.rmtree(temp_repo, ignore_errors=True)
+        raise
     return repo
 
 

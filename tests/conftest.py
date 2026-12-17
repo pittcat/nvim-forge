@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -19,24 +20,42 @@ MIRROR_TAGS = {
 }
 
 
+@contextlib.contextmanager
+def _mirror_lock(root: Path) -> Generator[None, None, None]:
+    lock_path = root / ".mirror.lock"
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - non-POSIX fallback
+        yield
+        return
+    with open(lock_path, "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _mirror_repo_ready(repo: Path, tags: list[str]) -> bool:
+    if not (repo / "HEAD").is_file() or (repo / "shallow").exists():
+        return False
+    packed = repo / "packed-refs"
+    packed_text = packed.read_text(encoding="utf-8") if packed.is_file() else ""
+    return all(
+        (repo / "refs" / "tags" / tag).is_file() or f"refs/tags/{tag}" in packed_text
+        for tag in tags
+    )
+
+
 def _prepare_mirror_root() -> Path:
     root = Path(tempfile.gettempdir()) / "nvim-forge-test-git-mirrors-v2"
     root.mkdir(parents=True, exist_ok=True)
-    for name, (url, tags) in MIRROR_TAGS.items():
-        repo = root / name
-        ready = (repo / "HEAD").is_file() and not (repo / "shallow").exists()
-        if ready:
-            missing = False
-            for tag in tags:
-                tag_ref = repo / "refs" / "tags" / tag
-                packed = repo / "packed-refs"
-                if not tag_ref.is_file() and not (
-                    packed.is_file() and f"refs/tags/{tag}" in packed.read_text(encoding="utf-8")
-                ):
-                    missing = True
-            if not missing:
+    with _mirror_lock(root):
+        for name, (url, tags) in MIRROR_TAGS.items():
+            repo = root / name
+            if _mirror_repo_ready(repo, tags):
                 continue
-        ensure_bare_repo(root, name, url, tags)
+            ensure_bare_repo(root, name, url, tags)
     return root
 
 
@@ -64,8 +83,8 @@ class MirrorInfo:
         gitconfig.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-@pytest.fixture(scope="session", autouse=True)
-def lux_git_mirrors() -> object:
+@pytest.fixture(scope="session")
+def _lux_git_mirrors_session() -> object:
     """Redirect Lux git fetches for pinned upstream deps to a local full mirror.
 
     The mirror is populated once via the git CLI from the real upstream tags and
@@ -107,3 +126,16 @@ def lux_git_mirrors() -> object:
     finally:
         cast(Any, LuxAdapter).sandbox_env = original
         server.stop()
+
+
+@pytest.fixture(scope="session")
+def lux_git_mirrors(_lux_git_mirrors_session: object) -> object:
+    return _lux_git_mirrors_session
+
+
+@pytest.fixture(autouse=True)
+def _enable_lux_mirror_for_real_tools(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+    """Only initialize the network-backed mirror for real-tool/network tests."""
+    if request.node.get_closest_marker("real_tools") or request.node.get_closest_marker("network"):
+        request.getfixturevalue("_lux_git_mirrors_session")
+    yield
