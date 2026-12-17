@@ -4,7 +4,7 @@
 |---|---|---|
 | 01 Foundation | PASS | [01-REPORT.md](01-REPORT.md) |
 | 02 Toolchain/Lux | PASS | [02-REPORT.md](02-REPORT.md) |
-| 03 Scaffold Basic | PENDING | - |
+| 03 Scaffold Basic | PASS | [03-REPORT.md](03-REPORT.md) |
 | 04 Dev/Test Workflow | PENDING | - |
 | 05 Templates | PENDING | - |
 | 06 Agent Skill | PENDING | - |
@@ -13,4 +13,4 @@
 
 ## 当前阶段
 
-Phase 02 完成，待 commit 后进入 Phase 03。
+Phase 03 完成，待 commit 后进入 Phase 04。

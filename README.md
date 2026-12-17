@@ -33,6 +33,36 @@ uv run ty check src tests
 uv run pytest
 ```
 
+## Generate a plugin project
+
+```bash
+# Default: validates with real Neovim, writes files in a staging directory,
+# installs nvim-mcp client configs + project skills, then lands atomically.
+uv run nvim-forge new awesome.nvim
+uv run nvim-forge new awesome.nvim --template basic --path ./projects
+
+# Skip MCP configs/skills (they can be added later with default init):
+uv run nvim-forge new awesome.nvim --no-mcp
+
+# Add missing engineering files to an existing plugin (never overwrites):
+uv run nvim-forge init
+uv run nvim-forge init --path ./existing.nvim --dry-run
+
+# List templates and capability requirements:
+uv run nvim-forge templates --json
+```
+
+`new --path DIR` places the project in `DIR/NAME`; `init --path DIR` targets the
+existing project directory itself. Name normalization previews the mapping:
+`awesome.nvim` -> namespace `awesome`, command `:AwesomeStatus`, rock package
+`awesome`, plugin file `plugin/awesome.lua`.
+
+Generated projects contain `AGENTS.md` + `CLAUDE.md` pointing to the same
+`.agents/rules/`, local nvim-mcp skills in `.agents/skills/` and
+`.claude/skills/`, `.mcp.json` + `.codex/config.toml` (when MCP is enabled),
+native tests (`tests/smoke.lua`), `scripts/dev.lua`, `doc/`, `lux.toml` and
+rules — no Python/uv/Forge runtime requirement for plugin consumers.
+
 ## CLI contract
 
 ```text

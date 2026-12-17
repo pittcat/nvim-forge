@@ -1,0 +1,55 @@
+# Debugging and regression rules — {{ project_name }}
+
+## 1. Reproduce with a minimal isolated config
+
+```bash
+# Confirm plugin load and command registration without user config
+nvim --headless -u tests/minimal_init.lua \
+  -c "lua print(vim.inspect(vim.api.nvim_get_commands({})))" -c "qa!"
+```
+
+- Never diagnose against the user's real `init.lua`; use
+  `tests/minimal_init.lua` or `scripts/dev.lua` (isolated HOME/XDG).
+- Check `:messages`, `vim.api.nvim_get_commands({})`, `:scriptnames` /
+  `vim.opt.runtimepath:get()`, and where a module was loaded from:
+  ```lua
+  print(package.searchpath("{{ namespace }}", package.path))
+  ```
+- Reproduce the failing behavior with a small Lua assertion under
+  `nvim --headless` before changing code.
+
+## 2. Fix and verify
+
+1. Write/adjust a failing assertion first (smoke test or targeted headless
+   script) and record the actual failure output.
+2. Make the smallest fix consistent with `.agents/rules/architecture.md` and
+   `.agents/rules/lua-style.md`.
+3. Re-run the exact failing command plus the full smoke suite:
+   ```bash
+   nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+   ```
+4. Clean up any temporary buffers/windows/autocmds/processes and confirm no
+   Neovim instance or temp dir is left behind.
+
+## 3. MCP sandbox debugging (when nvim-mcp is configured)
+
+Project client configs live in `.mcp.json` and `.codex/config.toml`; upstream
+skills live in `.agents/skills` and `.claude/skills` (not the global Forge
+skill). Client trust and MCP tool availability must be confirmed in the client.
+
+1. Confirm the client loaded project config, can see the project skills and
+   that MCP tools are actually callable (registration alone is not enough).
+2. Use the `nvim-plugin-dev` skill workflow: `debug_sandbox` plan with custom
+   mode and `plugin_dirs` containing this project (plus local Lua deps if any),
+   default copy, network disabled. Review the risk summary and trust digest;
+   create the experiment only after confirming the matching digest.
+3. Bind all subsequent calls to `experiment_id`. Run `debug_run_tests` for a
+   baseline; missing runner/empty tests/partial results are not a pass.
+4. Replay keys/commands with `debug_sandbox` run, assert screen or state, and
+   record expected vs actual. After source edits, destroy the old copy and
+   create a fresh experiment (reload does not sync source changes).
+5. Always `destroy` the experiment and verify cleanup, including on timeout or
+   failure. Never send experiment code to a working instance.
+
+If MCP is unavailable, fall back to the native headless and assertion workflow
+above and record that MCP verification was not performed.

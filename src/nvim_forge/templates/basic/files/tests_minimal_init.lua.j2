@@ -1,0 +1,16 @@
+-- Isolated test init: resolves the project root from this file's path and
+-- never reads user configuration (use with `nvim --headless -u tests/minimal_init.lua`).
+local source = debug.getinfo(1, "S").source
+if source:sub(1, 1) == "@" then
+  source = source:sub(2)
+end
+local root = vim.fn.fnamemodify(source, ":p:h:h")
+
+vim.opt.runtimepath:prepend(root)
+vim.opt.swapfile = false
+vim.opt.shadafile = "NONE"
+vim.g.mapleader = " "
+
+-- Neovim loads plugin/*.lua from runtimepath after this init file is processed.
+-- Keep the returned root for scripts that load this file via dofile().
+return root

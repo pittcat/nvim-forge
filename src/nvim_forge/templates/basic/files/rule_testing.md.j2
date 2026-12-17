@@ -1,0 +1,44 @@
+# Testing rules — {{ project_name }}
+
+## Native test entry
+
+Run from the project root with an isolated config (no user `init.lua`):
+
+```bash
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+```
+
+- Success must exit 0 and print `smoke: ok`; any failure writes
+  `smoke failure: ...` to stderr and exits non-zero. Never treat a zero exit
+  without assertions as proof.
+- `tests/minimal_init.lua` resolves the project root from its own file path,
+  prepends it to `runtimepath`, disables swap/shada so tests work from any cwd
+  and do not touch user state.
+- To run a quick assertion script:
+  ```bash
+  nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+  ```
+
+## What the smoke suite covers
+
+- Plugin entry is lightweight: `:{{ command_name }}` is registered and the
+  module is not yet in `package.loaded`.
+- Executing `:{{ command_name }}` lazily requires the module and notifies
+  status.
+- `setup` merges defaults, rejects non-table/unknown-key/wrong-type input, and
+  leaves state unchanged after an invalid call; repeated setup is idempotent.
+- `status()` fields and `checkhealth` health module reports no errors.
+- Cleanup removes the user command and module cache.
+
+## Adding tests
+
+- Add assertions for both success and failure paths whenever behavior changes.
+- Assert real observable effects: return values, command registration,
+  notifications, function calls/mocks with restored state, buffer/window
+  contents, extmarks/keymaps cleanup.
+- Always restore monkey-patched globals (`vim.notify`, `vim.health`, etc.)
+  even when a check fails.
+- Keep tests independent of user config, cwd, and network unless explicitly
+  marked as an online test.
+- No test may silently skip required assertions; failures must propagate to the
+  process exit code.

@@ -124,11 +124,18 @@ def new_command(
 ) -> None:
     """Create a new Neovim plugin project from a template."""
 
-    def action() -> Result[Any]:
-        _not_implemented("new", "Phase 03")
-        return Result()
+    from nvim_forge.workflows.scaffold import run_new
 
-    _ = (name, template, path, no_mcp, dry_run)
+    def action() -> Result[Any]:
+        return run_new(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            name=name,
+            template=template,
+            path=path,
+            no_mcp=no_mcp,
+            dry_run=dry_run,
+        )
+
     _run("new", as_json, action)
 
 
@@ -149,11 +156,16 @@ def init_command(
 ) -> None:
     """Add missing engineering files to an existing plugin without overwriting code."""
 
-    def action() -> Result[Any]:
-        _not_implemented("init", "Phase 03")
-        return Result()
+    from nvim_forge.workflows.scaffold import run_init
 
-    _ = (path, no_mcp, dry_run)
+    def action() -> Result[Any]:
+        return run_init(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            path=path,
+            no_mcp=no_mcp,
+            dry_run=dry_run,
+        )
+
     _run("init", as_json, action)
 
 
@@ -163,9 +175,10 @@ def templates_command(
 ) -> None:
     """List available templates, descriptions and capability requirements."""
 
+    from nvim_forge.workflows.scaffold import run_templates
+
     def action() -> Result[Any]:
-        _not_implemented("templates", "Phase 03")
-        return Result()
+        return run_templates()
 
     _run("templates", as_json, action)
 

@@ -1,0 +1,133 @@
+# {{ project_name }}
+
+{{ template_description }}. Lua namespace: `{{ namespace }}`, user command: `:{{ command_name }}`.
+
+This project is self-contained: it can be developed, tested, debugged and
+released with native Neovim and Lux commands only. `nvim-forge` is a one-time
+generator, not a runtime or developer dependency. Plugin consumers never need
+Python, uv or nvim-forge.
+
+## Requirements
+
+- Neovim >= {{ min_nvim }} with LuaJIT (Lua 5.1 ABI).
+- Lux (`lx`) for developer dependency management (and for LuaRocks packages at
+  release time). A dependency-free `basic` plugin loads from a plain Git
+  checkout without running `lx`.
+- Optional: `nvim-mcp` plus a configured Agent client for sandbox debugging
+  (see `.agents/rules/debugging.md`).
+
+## Native workflow
+
+Run these commands from the project root; none require `nvim-forge`.
+
+```bash
+# Synchronize Lua dependencies and generate/update lux.lock
+lx sync --lua-version 5.1
+
+# Headless smoke test (exit code 0 = pass, non-zero = failure)
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+
+# Interactive development instance with isolated HOME/XDG
+nvim -l scripts/dev.lua
+
+# Headless development instance with isolated HOME/XDG
+nvim -l scripts/dev.lua --headless -- -c "lua print(vim.inspect(vim.api.nvim_get_commands({})))" -c "qa!"
+
+# Health check
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+
+# Regenerate help tags after editing doc/
+nvim --headless -u NONE -c "helptags doc" -c "qa!"
+
+# Optional static tooling when installed
+stylua --check .
+selene .
+```
+
+## Usage
+
+```lua
+require("{{ namespace }}").setup({
+  enabled = true,
+  prefix = "{{ namespace }}",
+})
+
+-- Show status (also available as :{{ command_name }})
+require("{{ namespace }}").show()
+local info = require("{{ namespace }}").status()
+```
+
+`setup(opts)` validates options (`enabled` boolean, `prefix` string), rejects
+unknown keys or wrong types with a clear error, merges over defaults and is
+safe to call repeatedly. Invalid options leave the previous configuration
+unchanged. `status()` returns a snapshot table; `:{{ command_name }}` lazily
+requires the module and reports status via `vim.notify`.
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API: `setup`, `status`, `show` |
+| `lua/{{ namespace }}/config.lua` | Defaults, validation, merge |
+| `lua/{{ namespace }}/health.lua` | `:checkhealth {{ namespace }}` integration |
+| `plugin/{{ namespace }}.lua` | Lightweight entry: registers `:{{ command_name }}` with lazy require |
+| `tests/minimal_init.lua` | Isolated runtimepath init for tests |
+| `tests/smoke.lua` | Real headless smoke assertions |
+| `scripts/dev.lua` | Isolated dev instance launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml` / `lux.lock` | Lux manifest and lockfile (commit `lux.lock`) |
+| `.agents/rules/` | Shared project rules for humans and AI agents |
+| `.agents/skills/`, `.claude/skills/` | Upstream nvim-mcp skills (when MCP integration is enabled) |
+| `.mcp.json`, `.codex/config.toml` | Local stdio `nvim-mcp` client configs (when enabled) |
+
+## Adding a feature (example command)
+
+1. Read `.agents/rules/architecture.md` and `.agents/rules/neovim-api.md`.
+2. Add implementation and validation in `lua/{{ namespace }}/init.lua` (and
+   `config.lua` if a new option is needed).
+3. Register any new user command in `plugin/{{ namespace }}.lua` with a lazy
+   `require("{{ namespace }}")` callback.
+4. Extend `tests/smoke.lua` with assertions for success, invalid input and
+   cleanup.
+5. Run `lx sync --lua-version 5.1` (if manifests changed) and the smoke test;
+   update `doc/{{ namespace }}.txt` and README.
+
+## Dependencies
+
+Lux manages Lua dependencies:
+
+```bash
+lx add <rock>@<version>           # runtime dependency (edit via Lux, then review diff)
+lx add --test <rock>@<version>    # test dependency
+lx sync --lua-version 5.1
+```
+
+- Commit `lux.toml` and `lux.lock`; never commit `.lux/`.
+- The default profile is Lua `5.1`, which matches Neovim's LuaJIT ABI.
+- Load installed dependencies in Neovim with paths from
+  `lx path lua --lua-version 5.1` and `lx path c --lua-version 5.1`
+  (append `;;` to keep Neovim defaults).
+- Pure Git plugins with no runtime Lua dependencies can be used via native
+  `pack`/`runtimepath` without `lx`. Projects with LuaRocks dependencies need
+  their dependencies installed (see `.agents/rules/dependencies.md`).
+
+## Consumer installation
+
+- **Git / native pack (no runtime dependency):** add this repository to
+  `runtimepath` or a `pack/*/start/` directory; no `lx` shell is required at
+  startup.
+- **LuaRocks:** build/generate a rockspec from this project and install it
+  through a compatible manager; project dependencies declared in `lux.toml`
+  are included by the generated rockspec. Native C modules must match the
+  Lua 5.1 ABI used by NeoVim's LuaJIT.
+
+## Development rules
+
+- `.agents/rules/architecture.md`
+- `.agents/rules/lua-style.md`
+- `.agents/rules/neovim-api.md`
+- `.agents/rules/dependencies.md`
+- `.agents/rules/testing.md`
+- `.agents/rules/debugging.md`
+
+`AGENTS.md` and `CLAUDE.md` point to the same shared rule set.

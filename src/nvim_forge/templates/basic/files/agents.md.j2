@@ -1,0 +1,93 @@
+# {{ project_name }} — Agent Guide
+
+Both `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code) are generated from the
+same project data and point to the shared rules in `.agents/rules/`. Do not
+assume a client auto-discovers rules or that a global skill is installed.
+
+## Project goal
+
+{{ project_name }} is a Neovim plugin generated from template `{{ template_id }}`.
+It targets Neovim >= {{ min_nvim }} (LuaJIT / Lua 5.1 ABI) and exposes:
+
+- Lua module `{{ namespace }}` (`lua/{{ namespace }}/init.lua`) with
+  `setup(opts)`, `status()` and `show()`.
+- User command `:{{ command_name }}` registered by the lightweight entry
+  `plugin/{{ namespace }}.lua` (the callback lazily requires the module).
+- Health check in `lua/{{ namespace }}/health.lua` (`:checkhealth {{ namespace }}`).
+- Dependency manifest `lux.toml` + `lux.lock` (Lua `>=5.1`, profile `5.1`).
+
+## Module locations
+
+| Path | Responsibility |
+|---|---|
+| `lua/{{ namespace }}/init.lua` | Public API, setup state, status/show |
+| `lua/{{ namespace }}/config.lua` | Defaults, option validation, merge |
+| `lua/{{ namespace }}/health.lua` | `:checkhealth {{ namespace }}` |
+| `plugin/{{ namespace }}.lua` | Lightweight command registration, lazy require |
+| `tests/minimal_init.lua` | Isolated runtimepath for headless tests |
+| `tests/smoke.lua` | Executable smoke assertions |
+| `scripts/dev.lua` | Isolated interactive/headless dev launcher |
+| `doc/{{ namespace }}.txt` | Neovim help |
+| `lux.toml`, `lux.lock` | Lux dependency manifest and lockfile |
+
+## Task → rules
+
+Read the relevant rule file before editing:
+
+| Task | Read first |
+|---|---|
+| Add/change a user command or public API | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md`, `.agents/rules/neovim-api.md` |
+| Add a configuration option | `.agents/rules/architecture.md` (validation), `.agents/rules/testing.md` |
+| Add or change Lua dependencies | `.agents/rules/dependencies.md` |
+| Write or fix tests | `.agents/rules/testing.md` |
+| Reproduce or debug a failure | `.agents/rules/debugging.md` |
+| Release / package the plugin | `.agents/rules/dependencies.md` |
+
+## Native commands (no nvim-forge required)
+
+Run from the project root:
+
+```bash
+# Sync dependencies (Lua 5.1 profile = Neovim LuaJIT ABI)
+lx sync --lua-version 5.1
+
+# Smoke test; non-zero exit code on failure
+nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
+
+# Isolated dev instance
+nvim -l scripts/dev.lua
+nvim -l scripts/dev.lua --headless -- -c "qa!"
+
+# Health check and help tags
+nvim --headless -u tests/minimal_init.lua -c "checkhealth {{ namespace }}" -c "qa!"
+nvim --headless -u NONE -c "helptags doc" -c "qa!"
+
+# Format/lint when installed
+stylua --check .
+selene .
+```
+
+## Completion criteria
+
+A change is complete only when:
+
+1. Implementation follows the rule files and keeps `plugin/` side-effect light
+   (no module require at plugin load time; command callbacks require lazily).
+2. Invalid inputs produce clear errors and do not mutate previous state.
+3. `tests/smoke.lua` (and any added tests) pass with a real headless Neovim
+   invocation from outside assumed cwd state, with exit code 0 on success and
+   non-zero on failure.
+4. `lx sync --lua-version 5.1` succeeds when `lux.toml` changes, and any new
+   runtime dependency is documented and reflected in `lux.lock`.
+5. Help docs/README are updated for user-visible changes.
+6. Failures are reproduced first, fixed, and verified with the exact command
+   recorded in `.agents/rules/debugging.md`.
+
+## Debugging and MCP
+
+- Native debugging workflow: `.agents/rules/debugging.md`.
+- If `.mcp.json` / `.codex/config.toml` and `.agents/skills` / `.claude/skills`
+  exist, the project is set up for `nvim-mcp` sandbox debugging. Client trust
+  and MCP connection must be confirmed inside the client; file presence alone
+  is not proof. The local `nvim-plugin-dev` skill guides sandbox reproduction.
+- This project never contains the `nvim-forge` global skill.

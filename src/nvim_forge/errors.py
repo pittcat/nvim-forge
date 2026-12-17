@@ -90,6 +90,20 @@ class BuildError(ForgeError):
     exit_code = EXIT_BUILD
 
 
+class TemplateError(ForgeError):
+    """Template rendering or validation failed."""
+
+    code = "template_error"
+    exit_code = EXIT_ERROR
+
+
+class ScaffoldConflictError(ForgeError):
+    """Init found conflicting existing files or unparseable configuration."""
+
+    code = "scaffold_conflict"
+    exit_code = EXIT_ERROR
+
+
 class NotImplementedCommandError(ForgeError):
     """Command is part of the planned contract but not implemented yet."""
 

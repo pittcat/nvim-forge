@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from nvim_forge.adapters.base import Adapter, CommandResult
@@ -254,6 +255,28 @@ class NeovimAdapter(Adapter):
             cpath=str(payload.get("cpath") or ""),
             compatible=compatible,
             issues=tuple(issues),
+        )
+
+    def check_lua_syntax(
+        self,
+        paths: Sequence[str | Path],
+        *,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        """Parse Lua files with Neovim's LuaJIT via ``loadfile`` (no execution)."""
+        lua_paths = ", ".join(json.dumps(str(path), ensure_ascii=False) for path in paths)
+        script = (
+            f"local files={{{lua_paths}}};local failed={{}};"
+            "for _,f in ipairs(files) do "
+            "local chunk,err=loadfile(f);"
+            "if not chunk then failed[#failed+1]=f..': '..tostring(err) end end;"
+            "if #failed>0 then io.stderr:write(table.concat(failed,'\n'));os.exit(1) end;"
+            "io.stdout:write('OK');io.stdout:flush()"
+        )
+        return self._run(
+            ["--headless", "-u", "NONE", "-i", "NONE", "-c", f"lua {script}", "-c", "qa!"],
+            env=env,
+            timeout=60,
         )
 
     def probe_native_module(
