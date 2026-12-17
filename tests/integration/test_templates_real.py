@@ -769,3 +769,126 @@ def test_all_templates_init_twice_fills_missing_and_is_idempotent(
         assert legacy.data is not None
         assert legacy.data["template"] == template_id
         assert _tree_hashes(project) == expected_without_metadata
+
+
+def _stage_env(base: Path, tools: dict[str, str]) -> dict[str, str]:
+    home = base / "home"
+    tmpdir = base / "tmp"
+    for sub in (
+        ".config",
+        ".local/share",
+        ".local/state",
+        ".cache",
+    ):
+        (home / sub).mkdir(parents=True, exist_ok=True)
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    env = minimal_env(dict(os.environ))
+    env.update(
+        {
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "TMPDIR": str(tmpdir),
+            "TEMP": str(tmpdir),
+            "TMP": str(tmpdir),
+            "PATH": os.pathsep.join([str(Path(tools["lx"]).parent), env.get("PATH", "")]),
+        }
+    )
+    return env
+
+
+def test_baseline_snapshot_raw_stages_use_isolated_subprocess_envs(
+    tmp_path: Path, tool_paths: dict[str, str]
+) -> None:
+    parent = tmp_path / "baseline-projects"
+    parent.mkdir()
+    config = _config(tmp_path, tool_paths)
+    created = run_new(
+        config,
+        name="baseline.nvim",
+        template="basic",
+        path=parent,
+        no_mcp=True,
+    )
+    assert created.ok, created.message
+    project = parent / "baseline.nvim"
+    _sync(project, tool_paths, tmp_path / "baseline-sync")
+    lock_digest = hashlib.sha256((project / "lux.lock").read_bytes()).hexdigest()
+    tree_before = {
+        rel: digest
+        for rel, digest in _tree_hashes(project).items()
+        if not rel.startswith((".lux/", ".git/"))
+    }
+    assert "lux.lock" in tree_before
+
+    stage_environments: list[dict[str, str]] = []
+    smoke_env = _stage_env(tmp_path / "stage-smoke", tool_paths)
+    stage_environments.append(smoke_env)
+    smoke = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "tests/minimal_init.lua",
+            "-c",
+            "luafile tests/smoke.lua",
+            "-c",
+            "qa!",
+        ],
+        cwd=project,
+        env=smoke_env,
+        timeout=60,
+    )
+    assert smoke.ok, smoke.stdout + smoke.stderr
+    assert "smoke: ok" in smoke.stdout + smoke.stderr
+
+    dev_env = _stage_env(tmp_path / "stage-dev", tool_paths)
+    stage_environments.append(dev_env)
+    dev = CommandRunner().run(
+        [tool_paths["nvim"], "-l", "scripts/dev.lua", "--headless"],
+        cwd=project,
+        env=dev_env,
+        timeout=60,
+    )
+    assert dev.ok, dev.stdout + dev.stderr
+    assert "dev: ready" in dev.stdout
+
+    tests_env = _stage_env(tmp_path / "stage-tests", tool_paths)
+    stage_environments.append(tests_env)
+    report = tmp_path / "baseline-native-report.json"
+    tests = CommandRunner().run(
+        [
+            tool_paths["nvim"],
+            "--headless",
+            "-u",
+            "tests/minimal_init.lua",
+            "-l",
+            "scripts/test.lua",
+            "--suite",
+            "all",
+            "--report",
+            str(report),
+        ],
+        cwd=project,
+        env=tests_env,
+        timeout=120,
+    )
+    assert tests.ok, tests.stdout + tests.stderr
+    assert report.is_file()
+    report_data = json.loads(report.read_text(encoding="utf-8"))
+    assert report_data["counts"]["total"] == 11
+    assert report_data["counts"]["failed"] == 0
+    assert report_data["exit_code"] == 0
+
+    homes = {env["HOME"] for env in stage_environments}
+    assert len(homes) == 3 and str(Path.home()) not in homes
+    assert all(Path(home).is_dir() for home in homes)
+    tool_lx = shutil.which("lx", path=tests_env["PATH"])
+    assert tool_lx == tool_paths["lx"]
+    # Read-only baseline commands must not modify the project tree or lockfile.
+    after = _tree_hashes(project)
+    for rel, digest in tree_before.items():
+        assert after.get(rel) == digest, rel
+    assert hashlib.sha256((project / "lux.lock").read_bytes()).hexdigest() == lock_digest
