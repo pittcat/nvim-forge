@@ -77,6 +77,7 @@ class _BuildRun:
     rock_version: str | None = None
     modules: dict[str, str] = field(default_factory=dict)
     tag: str | None = None
+    commit_sha: str | None = None
     publishable: bool = True
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     isolated: Any = None
@@ -122,6 +123,8 @@ class _BuildRun:
             "artifacts": self.artifacts,
             "restrictions": self.restrictions,
             "luarocks_publishable": self.publishable,
+            "source_tag": self.tag,
+            "commit_sha": self.commit_sha,
             "manifest_path": self.state.get("manifest_path"),
             "manifest_sha256": self.state.get("manifest_sha256"),
         }
@@ -455,8 +458,32 @@ class _BuildRun:
         candidates = [f"v{self.version}", str(self.version)]
         for candidate in candidates:
             if adapter.tag_exists(self.root, candidate):
+                tag_commit = adapter.tag_commit(self.root, candidate, env=probe_env)
+                head = adapter.rev_parse(self.root, env=probe_env)
+                if tag_commit is None or head is None:
+                    self.stage(
+                        "source_tag",
+                        "failed",
+                        detail=f"cannot resolve commit for tag {candidate}",
+                    )
+                    self.fail(
+                        "source_tag_unresolved",
+                        f"cannot resolve the commit for git tag {candidate}",
+                    )
+                if tag_commit != head:
+                    self.stage(
+                        "source_tag",
+                        "failed",
+                        detail=f"{candidate} points at {tag_commit[:12]}, HEAD is {head[:12]}",
+                    )
+                    self.fail(
+                        "source_tag_mismatch",
+                        f"git tag {candidate} points at {tag_commit[:12]} but HEAD is "
+                        f"{head[:12]}; check out the tagged commit or create a tag at HEAD",
+                    )
                 self.tag = candidate
-                self.stage("source_tag", "passed", tag=candidate)
+                self.commit_sha = tag_commit
+                self.stage("source_tag", "passed", tag=candidate, commit=tag_commit)
                 return
         self.stage("source_tag", "failed", detail=f"no v{self.version} or {self.version} tag")
         self.fail(

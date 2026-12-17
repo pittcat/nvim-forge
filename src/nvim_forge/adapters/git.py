@@ -95,6 +95,19 @@ class GitAdapter(Adapter):
         )
         return result.ok
 
+    def tag_commit(self, cwd: Path, tag: str, *, env: Mapping[str, str] | None = None) -> str | None:
+        if not tag or tag.startswith("-") or "\n" in tag or "\r" in tag or "\x00" in tag:
+            return None
+        result = self._run(
+            cwd,
+            ["rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"],
+            env=env,
+            timeout=20,
+        )
+        if not result.ok:
+            return None
+        return result.stdout.strip() or None
+
     def is_work_tree_dirty(self, cwd: Path, *, env: Mapping[str, str] | None = None) -> bool:
         result = self.status_porcelain(cwd, env=env)
         return result.ok and bool(result.stdout.strip())

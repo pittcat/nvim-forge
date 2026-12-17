@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nvim_forge.adapters import CommandRunner, minimal_env
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.workflows.build import _BuildRun, _BuildStop
 
 
-def _run(root: Path, *, force: bool = True) -> _BuildRun:
+def _run(root: Path, *, force: bool = True, git: str | None = None) -> _BuildRun:
     run = _BuildRun(
-        config=AppConfig(cwd=root, env={"PATH": ""}, tools=ToolPaths()),
+        config=AppConfig(cwd=root, env={"PATH": ""}, tools=ToolPaths(git=git)),
         root=root,
         requested_version=None,
         lua_version="5.1",
@@ -104,3 +106,67 @@ def test_build_write_dist_does_not_follow_predictable_temp_symlink(
     run.write_dist(b"rockspec\n", b"archive\n")
     assert outside.read_text(encoding="utf-8") == "untouched\n"
     assert (dist / "demo-0.1.0-1.rockspec").read_bytes() == b"rockspec\n"
+
+
+def _git(cwd: Path, git: str, *args: str) -> str:
+    result = CommandRunner().run(
+        [git, *args],
+        cwd=cwd,
+        env=minimal_env(dict(os.environ)),
+        timeout=30,
+    )
+    assert result.ok, result.stderr
+    return result.stdout.strip()
+
+
+def test_build_resolve_tag_rejects_tag_behind_head_and_records_commit(tmp_path: Path) -> None:
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git executable not available")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, git, "init", "-q")
+    (repo / "file.txt").write_text("one\n", encoding="utf-8")
+    _git(repo, git, "add", "-A")
+    _git(
+        repo,
+        git,
+        "-c",
+        "user.name=Forge Test",
+        "-c",
+        "user.email=forge@example.invalid",
+        "commit",
+        "-qm",
+        "first",
+    )
+    _git(repo, git, "tag", "v0.1.0")
+    tagged_sha = _git(repo, git, "rev-parse", "HEAD")
+    (repo / "file.txt").write_text("two\n", encoding="utf-8")
+    _git(repo, git, "add", "-A")
+    _git(
+        repo,
+        git,
+        "-c",
+        "user.name=Forge Test",
+        "-c",
+        "user.email=forge@example.invalid",
+        "commit",
+        "-qm",
+        "second",
+    )
+
+    run = _run(repo, git=git)
+    run.version = "0.1.0"
+    with pytest.raises(_BuildStop) as excinfo:
+        run._resolve_tag()
+    assert excinfo.value.code == "source_tag_mismatch"
+    assert any(stage["name"] == "source_tag" and stage["status"] == "failed" for stage in run.stages)
+
+    _git(repo, git, "checkout", "-q", "v0.1.0")
+    run2 = _run(repo, git=git)
+    run2.version = "0.1.0"
+    run2._resolve_tag()
+    assert run2.tag == "v0.1.0"
+    assert run2.commit_sha == tagged_sha
+    source_stage = next(stage for stage in run2.stages if stage["name"] == "source_tag")
+    assert source_stage["commit"] == tagged_sha
