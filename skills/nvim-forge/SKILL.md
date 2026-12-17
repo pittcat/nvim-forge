@@ -108,6 +108,23 @@ read-only diagnosis of an authorized working instance, `nvim-performance` for
 timing). Do not copy those upstream skills into this project or this skill.
 See `references/mcp-integration.md` for exact sandbox flow and trust rules.
 
+MCP is optional: `--no-mcp` projects and clients without MCP authorization
+still complete diagnosis, tests, checks, build and local release with native
+`scripts/test.lua` and `nvim-forge` commands. When using `debug_sandbox`,
+reuse one frozen input set (ordered `plugin_dirs`, `plugin_source:"copy"`,
+`allow_network`, `startup_timeout_ms`, `ttl_ms`) for both `plan` and `create`;
+`create` changes only `action` plus confirmation and the exact `trust_digest`.
+A `confirmation_required` response means show the new plan/digest and stop, not
+blind retry. Keep the project-locked `mini.nvim` v0.18.0 files separate from
+the old server's trusted control file; on `runner_invalid` record the error,
+fall back to native tests and leave MCP suite verification unverified while
+keeping real test failures as failures. Save `experiment_id`, `pid`,
+`private_root` and timestamps outside the experiment, destroy in the same
+session on every exit, verify `cleanup.process_reaped`,
+`cleanup.directory_removed` and `list`, and after a restart reconcile recorded
+identity/ownership before any manual cleanup (empty `list` or
+`unknown experiment` still requires checking the recorded directory).
+
 ## Safety rules
 
 - Do not auto-install tools, run sudo, modify PATH/user config, register

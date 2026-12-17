@@ -32,39 +32,58 @@ command `nvim-mcp --connect auto`; upstream skills are installed in
 Distinguish four layers: config files exist/parse; the client trusted/loaded
 the project; the MCP server is connected; a real tool call succeeded. If the
 client has not authorized the project or tools are unavailable, keep using the
-native workflow above and record MCP verification as not performed.
+native workflow above and record MCP verification as not performed. With
+`--no-mcp`, the native commands above are complete on their own: do not wait
+for MCP to diagnose, test, build or release.
 
-### Prepare sandbox plugin directories
+### Prepare sandbox plugin directories (two mini sources)
 
 `debug_sandbox` custom `plugin_dirs` expects normal Neovim runtime layout
 (`lua/...`), whereas Lux installs dependencies under `.lux/5.1/.../src/`.
 Expose required runtime/test dependencies as local plugin directories with a
-`lua/` tree (for example, `morph.nvim` for this project's runtime dependency,
-and a pinned upstream `mini.nvim` checkout whose `lua/mini/test.lua` matches
-nvim-mcp's pinned source). Pass the project directory itself too so its `lua/`,
+`lua/` tree, preserving file bytes: copy each dependency's installed `src/`
+directory to a temporary `<plugin>/lua/` (for example, `morph.nvim` for a
+`tui` project). Pass the project directory itself too so its `lua/`,
 `plugin/`, `tests/` and `scripts/` are available in the copy.
 
-### Plan and confirm trust
+Keep two `mini.nvim` sources separate:
+
+- **Project-locked suite**: the project's pinned `mini.nvim` v0.18.0 from
+  `.lux/5.1/*-mini-nvim@v0.18.0*/src/`, copied byte-for-byte into a temporary
+  `lua/` runtime directory. This is the suite result that counts for this
+  project.
+- **Control upstream file**: `lua/mini/test.lua` from upstream commit
+  `40384662369322a4f7dfa9323f91e8b0b17b33f0` (the only file nvim-mcp 0.7.2
+  trusts). Use it only to compare old-server behavior; never present a run
+  against the control file as the project-locked suite.
+
+### Freeze plan inputs and confirm trust
+
+Build one frozen set of effective inputs and reuse it for both `plan` and
+`create`: ordered `plugin_dirs`, `mode = "custom"`, `plugin_source = "copy"`,
+`allow_network`, and explicit `startup_timeout_ms`, `ttl_ms` and any other
+configuration. Do not omit a value (for example `ttl_ms`) in `plan` and send a
+different explicit value in `create`. `create` may differ only in `action` and
+by adding `confirm_trusted = true` with the exact `trust_digest` from that plan.
 
 Call `debug_sandbox` with:
-`{action = "plan", mode = "custom", plugin_dirs = [project, ...deps], plugin_source = "copy", allow_network = false}`.
+`{action = "plan", mode = "custom", plugin_dirs = [project, ...deps], plugin_source = "copy", allow_network = false, startup_timeout_ms = 60000, ttl_ms = 900000}`.
 Inspect `entry`, `risks`, `requires_confirmation`, `trust_digest`,
 `plugin_source`, `isolation_not_guaranteed`, `network_allowed`, `plugins`.
 Ask the user to confirm trust in the plugin and generated entry; do not proceed
-without confirmation. Re-plan when config, plugins, sources or network change.
-The sandbox process still runs with the current user's system permissions;
-network is disabled by default but blocking is best-effort, not a security
-boundary.
+without confirmation. Re-plan when config, plugins, sources, network or TTL
+change. The sandbox process still runs with the current user's system
+permissions; network is disabled by default but blocking is best-effort, not a
+security boundary.
 
-Create only after confirmation with the exact digest:
-`{action = "create", mode = "custom", plugin_dirs = [...], plugin_source = "copy", allow_network = false, confirm_trusted = true, trust_digest = "<exact plan digest>"}`
-(default `startup_timeout_ms = 60000`, `ttl_ms = 900000`). Keep
-`experiment_id`, `pid`, `private_root`, `ttl_ms`,
-`isolation_not_guaranteed`. A `confirmation_required` error means stop and show
-the new plan/digest instead of retrying blindly. Bind every later call to
-`experiment_id`; never send experiment code to a working instance.
+`create` uses the same inputs:
+`{action = "create", mode = "custom", plugin_dirs = [...], plugin_source = "copy", allow_network = false, startup_timeout_ms = 60000, ttl_ms = 900000, confirm_trusted = true, trust_digest = "<exact plan digest>"}`.
+A `confirmation_required` error (including a TTL or input mismatch) means stop:
+show the user the new plan and digest and wait for fresh confirmation. Never
+retry blindly and never create resources with a rejected digest. Bind every
+later call to `experiment_id`; never send sandbox code to a working instance.
 
-### Baseline tests
+### Baseline tests, project-locked suite and fallback
 
 Call `debug_run_tests` with
 `{experiment_id = "<id>", runner = "mini", scope = "suite", project_dir = "<project>", timeout_ms = 120000}`.
@@ -72,11 +91,17 @@ Check `counts` (`pass`, `fail`, `error`, `skip`, `total`), `status`,
 `complete`, `reason`, `incomplete_reasons`, `skips`, `failure_names`,
 `failures`, `report_path`, `exit_code`, `timed_out`, `parsed`, `run_id` and
 `page`. `runner_missing`, `runner_invalid`, empty/incomplete/skipped/timeout
-results are never a passing verification. nvim-mcp 0.7.2 verifies a pinned
-upstream `lua/mini/test.lua`; if the project-pinned mini.nvim file is rejected
-as `runner_invalid`, supply a plugin_dir with the pinned upstream mini.test
-file or fall back to the project's native `scripts/test.lua` (and record the
-coverage gap).
+results are never a passing verification.
+
+nvim-mcp 0.7.2 accepts only the control upstream `lua/mini/test.lua` and rejects
+the project-locked v0.18.0 file with `runner_invalid`. Record that exact error
+and the attempted file identity. Do not substitute the control file to make MCP
+look green. On rejection, fall back to native `scripts/test.lua` and
+`nvim-forge test` for test verification, and report the MCP test gap
+separately. A native pass after `runner_invalid` still means MCP suite
+verification is not verified; a failing project test must remain a failure in
+both native and MCP paths. Report sandbox key/screen/assert replay results
+separately from suite results.
 
 ### Replay keys/steps and reproduce failures
 
@@ -98,13 +123,29 @@ After editing source files, destroy the old copy and create a fresh experiment
 sync source changes). Re-run tests and assertions with the same inputs and
 expected values; compare before/after.
 
-### Cleanup
+### Record identity and clean up on every exit
 
-Always call `debug_sandbox` with
-`{action = "destroy", experiment_id = "<id>"}` after success, failure or
-timeout. Confirm `cleanup.process_reaped` and `cleanup.directory_removed`;
-`action = "list"` must show no live experiment. Report any residual PID or
-directory.
+Immediately after creation, save outside the sandbox experiment: client session
+identifier, `experiment_id`, `pid`, `private_root`, effective
+`startup_timeout_ms`/`ttl_ms` and creation time. In the same session, call
+`debug_sandbox {action = "destroy", experiment_id = "<id>"}` on every exit:
+success, failure, timeout or cancellation. Verify both
+`cleanup.process_reaped` and `cleanup.directory_removed` are true and
+`action = "list"` shows no live experiment; report any residual PID or
+directory instead of claiming cleanup.
+
+After an MCP server restart or interrupted session, check the current session
+and `action = "list"` first. Never assume old experiment ids are still valid
+and never delete directories by name prefix or PID alone. On a new server with
+recovery actions, use read-only orphan listing and explicit, user-confirmed
+orphan cleanup bound to the current session/digest. On old nvim-mcp 0.7.2,
+`list` can be empty and `destroy` can return `unknown experiment`; even then,
+check whether the recorded `private_root` exists and verify process identity
+(PID plus command/start time) and directory ownership against the recorded
+data. Only after manual confirmation remove that exact recorded residue. Never
+let an old record destroy a new session's experiment that happens to reuse the
+same name or id; if identity or ownership is uncertain, keep the files and
+report.
 
 ### Working-instance read-only diagnostics
 

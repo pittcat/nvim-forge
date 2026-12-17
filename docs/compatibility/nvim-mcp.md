@@ -176,3 +176,39 @@ Plain native diagnostics succeed without nvim-mcp (warning only). Default
 - Both clients remain **client-unverified for actual MCP tool calls**; the
   server/protocol and sandbox tools were verified with the local MCP driver.
   User global configs were not modified (isolated HOME/CODEX_HOME/temp dirs).
+
+## Agent E2E findings and Forge limits (2026-12-17)
+
+The black-box E2E run (`reports/AGENT_E2E_REPORT.md`) exercised nvim-mcp 0.7.2
+with a project locked to `mini.nvim v0.18.0` and recorded these limits; they
+are documented in the Forge skill and generated project debugging rules:
+
+- **Two mini sources (KTD1).** The project-locked `.lux/5.1/*-mini-nvim@v0.18.0*/src/`
+  files are the suite that counts. nvim-mcp 0.7.2 only trusts the control
+  upstream `lua/mini/test.lua` from commit
+  `40384662369322a4f7dfa9323f91e8b0b17b33f0` and rejects the pinned project file
+  as `runner_invalid`. Keep the control file as a separate comparison; never
+  relabel its run as the project-locked suite. On rejection, record the error
+  and fall back to native `scripts/test.lua` / `nvim-forge test`; native pass
+  still leaves MCP suite verification unverified and real test failures remain
+  failures.
+- **TTL/input consistency.** Use one frozen input set (ordered `plugin_dirs`,
+  `plugin_source:"copy"`, `allow_network`, `startup_timeout_ms`, `ttl_ms`) for
+  both `plan` and `create`; a `confirmation_required` response requires showing
+  the new plan/digest to the user and re-confirming, never a blind retry.
+- **Restart residue.** After MCP server restart/interruption, old 0.7.2
+  `destroy` can return `unknown experiment` and `list` can be empty while
+  `private_root` remains. Save session/experiment/PID/private path/time outside
+  the sandbox, destroy in the same session on every exit, verify
+  `cleanup.process_reaped`, `cleanup.directory_removed` and `list`, and after a
+  restart reconcile recorded process identity (PID plus command/start time)
+  and directory ownership before user-confirmed manual cleanup; never delete by
+  prefix or PID alone or reuse an old record for a new session. Newer recovery
+  actions (`list_orphans`/`cleanup_orphan`) are not verified here and must be
+  tested before claiming support.
+- **Unchanged verified behavior.** Real 0.7.2 plan/create trust digest,
+  `confirmation_required` with no created experiment, key/screen replay,
+  `runner_missing` without a mini plugin dir, and destroy cleanup fields were
+  verified earlier on this page. These claims remain scoped to the tested
+  binary `54b3df0fa360e2136af2084729ce6b6ede120f66` and client discovery does
+  not prove client tool calls.

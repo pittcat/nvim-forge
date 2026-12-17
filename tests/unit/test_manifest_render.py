@@ -131,3 +131,56 @@ def test_render_rejects_duplicate_outputs(monkeypatch) -> None:
     )
     with pytest.raises(TemplateError, match="duplicate"):
         render_project(mutated, names)
+
+
+@pytest.mark.parametrize("template_id", ["basic", "library", "tui", "rpc", "agent"])
+def test_debugging_rules_cover_mcp_trust_fallback_and_cleanup(template_id: str) -> None:
+    manifest = load_template(template_id)
+    rendered = render_project(manifest, normalize_names("debug-safety.nvim"))
+    rules = {item.path: item.content for item in rendered.files}[".agents/rules/debugging.md"]
+    compact = " ".join(rules.split())
+
+    assert "## 3. MCP sandbox debugging" in rules
+    assert "--no-mcp" in compact
+    assert "native commands above are complete on their own" in compact
+    assert "startup_timeout_ms" in compact and "ttl_ms" in compact
+    assert "Do not omit a value (for example `ttl_ms`)" in compact
+    assert "`create` may differ only in `action`" in compact
+    assert "confirmation_required" in compact
+    assert "Never retry blindly" in compact
+    assert "never present a run against the control file" in compact
+    assert "Project-locked suite" in compact
+    assert "mini.nvim` v0.18.0" in compact
+    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in compact
+    assert "runner_invalid" in compact
+    assert "scripts/test.lua" in compact and "nvim-forge test" in compact
+    assert "still means MCP suite verification is not verified" in compact
+    assert "failing project test must remain a failure" in compact
+    assert "cleanup.process_reaped" in compact and "cleanup.directory_removed" in compact
+    assert "`list` can be empty" in compact
+    assert "unknown experiment" in compact
+    assert "private_root" in compact
+    assert "same name or id" in compact
+    assert "verify process identity" in compact
+    assert "{{" not in rules and "{%" not in rules
+
+
+def test_bundled_skill_docs_cover_mcp_fallback_and_trust() -> None:
+    skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
+    skill_md = (skill_root / "SKILL.md").read_text(encoding="utf-8")
+    mcp = (skill_root / "references" / "mcp-integration.md").read_text(encoding="utf-8")
+    compact_skill = " ".join(skill_md.split())
+    compact_mcp = " ".join(mcp.split())
+
+    assert "--no-mcp" in compact_skill
+    assert "startup_timeout_ms" in compact_skill and "ttl_ms" in compact_skill
+    assert "confirmation_required" in compact_skill
+    assert "runner_invalid" in compact_skill
+    assert "cleanup.process_reaped" in compact_skill
+    assert "Project-locked suite" in compact_mcp
+    assert "v0.18.0" in compact_mcp
+    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in compact_mcp
+    assert "runner_invalid" in compact_mcp
+    assert "still leaves MCP suite verification unverified" in compact_mcp
+    assert "unknown experiment" in compact_mcp
+    assert "same id/name" in compact_mcp

@@ -126,6 +126,17 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
     for ref in REQUIRED_REFERENCES:
         assert (skill_dir / ref).is_file(), ref
 
+    installed_skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    installed_mcp = (skill_dir / "references" / "mcp-integration.md").read_text(encoding="utf-8")
+    assert "--no-mcp" in installed_skill_md
+    assert "startup_timeout_ms" in installed_skill_md and "ttl_ms" in installed_skill_md
+    assert "confirmation_required" in installed_skill_md
+    assert "runner_invalid" in installed_skill_md
+    assert "cleanup.process_reaped" in installed_skill_md
+    assert "Project-locked suite" in installed_mcp
+    assert "v0.18.0" in installed_mcp
+    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in installed_mcp
+    assert "unknown experiment" in installed_mcp
     unchanged = _run_cli(["skill", "install", "--target-dir", str(target), "--json"], cwd=tmp_path)
     assert unchanged.returncode == 0, unchanged.stderr
     assert json.loads(unchanged.stdout)["data"]["status"] == "unchanged"
