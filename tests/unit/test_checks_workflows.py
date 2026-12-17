@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import pytest
 
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_ERROR, EnvironmentProblemError
-from nvim_forge.workflows.checks import run_check, run_fmt
+from nvim_forge.workflows.checks import run_check, run_docs, run_fmt
 
 
 def _write_exec(path: Path, body: str) -> Path:
@@ -264,3 +265,99 @@ def test_fmt_failure_and_missing_tool(tmp_path: Path) -> None:
         run_fmt(missing, check=True)
     assert excinfo.value.code == "stylua_missing"
     assert excinfo.value.exit_code == EXIT_ENVIRONMENT
+
+
+def _snapshot_tree(root: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            result[rel] = "symlink:" + os.readlink(path)
+        elif path.is_dir():
+            result[rel] = "dir"
+        else:
+            result[rel] = path.read_text(encoding="utf-8", errors="replace")
+    return result
+
+
+def test_fmt_rejects_symlinked_lua_directory_and_dangling_links(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    outside = tmp_path / "outside-lua"
+    outside.mkdir()
+    (outside / "evil.lua").write_text("local x=1\n", encoding="utf-8")
+    before_outside = _snapshot_tree(outside)
+    stylua = _fake_stylua(tmp_path / "stylua", exit_code=0)
+    config = _config(project, None, None, env_extra={"NVIM_FORGE_STYLUA": str(stylua)})
+
+    lua_dir = project / "lua"
+    for child in sorted(lua_dir.rglob("*"), reverse=True):
+        if child.is_file():
+            child.unlink()
+        elif child.is_dir():
+            child.rmdir()
+    lua_dir.rmdir()
+    try:
+        lua_dir.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    result = run_fmt(config, check=False)
+    assert result.exit_code == EXIT_ERROR
+    assert any(d.code == "fmt_path_unsafe" for d in result.diagnostics)
+    assert _snapshot_tree(outside) == before_outside
+    assert not stylua.with_suffix(".args.json").exists()
+
+    # Dangling and multi-level symlinks are also rejected before invoking stylua.
+    project2 = _make_project(tmp_path / "second")
+    outside_file = tmp_path / "outside-target.lua"
+    outside_file.write_text("return 1\n", encoding="utf-8")
+    dangling = project2 / "lua" / "demo" / "dangling.lua"
+    dangling.symlink_to(tmp_path / "does-not-exist.lua")
+    result2 = run_fmt(
+        _config(project2, None, None, env_extra={"NVIM_FORGE_STYLUA": str(stylua)}),
+        check=False,
+    )
+    assert result2.exit_code == EXIT_ERROR
+    assert any(d.code == "fmt_path_unsafe" for d in result2.diagnostics)
+    assert not outside_file.exists() or outside_file.read_text(encoding="utf-8") == "return 1\n"
+
+    project3 = _make_project(tmp_path / "third")
+    nested_outside = tmp_path / "nested-outside"
+    nested_outside.mkdir()
+    (nested_outside / "evil.lua").write_text("return 2\n", encoding="utf-8")
+    (project3 / "lua" / "demo" / "linked").symlink_to(nested_outside, target_is_directory=True)
+    before_nested = _snapshot_tree(nested_outside)
+    result3 = run_fmt(
+        _config(project3, None, None, env_extra={"NVIM_FORGE_STYLUA": str(stylua)}),
+        check=False,
+    )
+    assert result3.exit_code == EXIT_ERROR
+    assert any(d.code == "fmt_path_unsafe" for d in result3.diagnostics)
+    assert _snapshot_tree(nested_outside) == before_nested
+
+
+def test_docs_rejects_symlinked_doc_dir_and_existing_tags_link(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    outside = tmp_path / "outside-doc"
+    outside.mkdir()
+    (outside / "demo.txt").write_text("*demo.txt* help\n", encoding="utf-8")
+    before_outside = _snapshot_tree(outside)
+    nvim = _fake_nvim(tmp_path / "nvim")
+    config = _config(project, nvim, None)
+
+    (project / "doc").symlink_to(outside, target_is_directory=True)
+    result = run_docs(config, check=False)
+    assert result.exit_code == EXIT_ERROR
+    assert any(d.code == "docs_path_unsafe" for d in result.diagnostics)
+    assert _snapshot_tree(outside) == before_outside
+
+    project2 = _make_project(tmp_path / "second")
+    doc_dir = project2 / "doc"
+    doc_dir.mkdir()
+    (doc_dir / "demo.txt").write_text("*demo.txt* help\n", encoding="utf-8")
+    outside_tags = tmp_path / "outside-tags"
+    outside_tags.write_text("untouched\n", encoding="utf-8")
+    (doc_dir / "tags").symlink_to(outside_tags)
+    result2 = run_docs(_config(project2, nvim, None), check=True)
+    assert result2.exit_code == EXIT_ERROR
+    assert any(d.code == "docs_path_unsafe" for d in result2.diagnostics)
+    assert outside_tags.read_text(encoding="utf-8") == "untouched\n"

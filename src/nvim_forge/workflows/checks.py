@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tomllib
 from pathlib import Path
@@ -15,8 +16,10 @@ from nvim_forge.errors import (
     EXIT_ERROR,
     EXIT_OK,
     EnvironmentProblemError,
+    PathSafetyError,
     UsageError,
 )
+from nvim_forge.paths import atomic_write_bytes, safe_join
 from nvim_forge.result import Result
 from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
 
@@ -44,15 +47,45 @@ def _required_optional_tools(config: AppConfig) -> set[str]:
     return {part.strip() for part in raw.split(",") if part.strip()}
 
 
+def _walk_regular_files(
+    project_root: Path, base: Path, *, suffix: str | None = None
+) -> list[Path]:
+    """Walk under ``base`` without following symlinks and reject any link entry."""
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        current = Path(dirpath)
+        for name in sorted(dirnames):
+            candidate = current / name
+            if candidate.is_symlink():
+                raise PathSafetyError(
+                    f"refusing to traverse symlink directory: "
+                    f"{candidate.relative_to(project_root)}"
+                )
+        for name in sorted(filenames):
+            candidate = current / name
+            if candidate.is_symlink():
+                raise PathSafetyError(
+                    f"refusing to use symlink file: {candidate.relative_to(project_root)}"
+                )
+            if suffix is not None and not candidate.name.endswith(suffix):
+                continue
+            if not candidate.is_file():
+                continue
+            safe_join(project_root, candidate.relative_to(project_root))
+            files.append(candidate)
+    return sorted(files)
+
+
 def _collect_lua_files(project_root: Path) -> list[Path]:
     files: list[Path] = []
     for directory in LUA_DIRS:
         base = project_root / directory
+        if not os.path.lexists(base):
+            continue
+        safe_join(project_root, directory)
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*.lua")):
-            if path.is_file() and not path.is_symlink():
-                files.append(path)
+        files.extend(_walk_regular_files(project_root, base, suffix=".lua"))
     return files
 
 
@@ -363,7 +396,16 @@ def run_fmt(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]]
                 "Lux's formatter also depends on StyLua."
             ),
         )
-    lua_files = _collect_lua_files(root)
+    try:
+        lua_files = _collect_lua_files(root)
+    except PathSafetyError as exc:
+        result = Result(
+            data={"check": check, "files": [], "status": "failed"},
+            exit_code=EXIT_ERROR,
+        )
+        result.add_diagnostic("error", "fmt_path_unsafe", str(exc))
+        result.message = f"fmt: refused unsafe path: {exc}"
+        return result
     if not lua_files:
         result = Result(data={"check": check, "files": [], "returncode": 1}, exit_code=EXIT_ERROR)
         result.add_diagnostic("error", "no_lua_files", "no Lua files found under project")
@@ -415,8 +457,34 @@ def run_fmt(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]]
 def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]]:
     """Generate or validate help documentation and helptags."""
     root = _project_root(config)
+
+    def unsafe_failure(exc: Exception) -> Result[dict[str, Any]]:
+        result = Result(
+            data={"check": check, "doc_files": [], "status": "failed"},
+            exit_code=EXIT_ERROR,
+        )
+        result.add_diagnostic("error", "docs_path_unsafe", str(exc))
+        result.message = f"docs: refused unsafe path: {exc}"
+        return result
+
     doc_dir = root / "doc"
-    doc_files = sorted(doc_dir.glob("*.txt")) if doc_dir.is_dir() else []
+    try:
+        if os.path.lexists(doc_dir):
+            safe_join(root, "doc")
+        if doc_dir.is_dir() and not doc_dir.is_symlink():
+            for entry in sorted(doc_dir.iterdir()):
+                if entry.is_symlink():
+                    raise PathSafetyError(f"refusing symlink in doc directory: doc/{entry.name}")
+        doc_files = (
+            sorted(doc_dir.glob("*.txt")) if doc_dir.is_dir() and not doc_dir.is_symlink() else []
+        )
+        tags_path = doc_dir / "tags"
+        if os.path.lexists(tags_path):
+            safe_join(root, "doc/tags")
+            if tags_path.is_symlink() or not tags_path.is_file():
+                raise PathSafetyError("doc/tags is a symlink or not a regular file")
+    except PathSafetyError as exc:
+        return unsafe_failure(exc)
     if not doc_files:
         result = Result(
             data={"check": check, "doc_files": [], "status": "failed"},
@@ -439,6 +507,34 @@ def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]
         if runner.resolve(nvim, env=probe_env) is None:
             raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
         tags_path = doc_dir / "tags"
+        temp_doc = isolated.root / "doc"
+        temp_doc.mkdir(parents=True, exist_ok=True)
+        for path in doc_files:
+            shutil.copy2(path, temp_doc / path.name)
+        gen = runner.run(
+            [nvim, "--headless", "-u", "NONE", "-i", "NONE", "-c", "helptags doc", "-c", "qa!"],
+            cwd=isolated.root,
+            env=isolated.env,
+            timeout=60,
+        )
+        if not gen.ok:
+            result = Result(
+                data={"check": check, "doc_files": [], "status": "failed"},
+                exit_code=EXIT_ERROR,
+            )
+            result.add_diagnostic("error", "helptags_failed", gen.summary())
+            result.message = f"docs{' --check' if check else ''}: helptags failed: {gen.summary()}"
+            return result
+        generated_path = temp_doc / "tags"
+        if not generated_path.is_file():
+            result = Result(
+                data={"check": check, "doc_files": [_rel(root, p) for p in doc_files]},
+                exit_code=EXIT_ERROR,
+            )
+            result.add_diagnostic("error", "helptags_missing", "helptags generated no tags file")
+            result.message = f"docs{' --check' if check else ''}: helptags generated no tags file"
+            return result
+        generated_tags = generated_path.read_text(encoding="utf-8", errors="replace")
         if check:
             if not tags_path.is_file():
                 result = Result(
@@ -456,38 +552,6 @@ def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]
                 )
                 result.message = "docs --check: doc/tags missing"
                 return result
-            temp_doc = isolated.root / "doc"
-            temp_doc.mkdir(parents=True, exist_ok=True)
-            for path in doc_dir.glob("*.txt"):
-                shutil.copy2(path, temp_doc / path.name)
-            gen = runner.run(
-                [
-                    nvim,
-                    "--headless",
-                    "-u",
-                    "NONE",
-                    "-i",
-                    "NONE",
-                    "-c",
-                    f"lua vim.fn.chdir({json.dumps(str(isolated.root), ensure_ascii=False)})",
-                    "-c",
-                    "helptags doc",
-                    "-c",
-                    "qa!",
-                ],
-                cwd=isolated.root,
-                env=isolated.env,
-                timeout=60,
-            )
-            if not gen.ok:
-                result = Result(
-                    data={"check": True, "doc_files": [], "status": "failed"},
-                    exit_code=EXIT_ERROR,
-                )
-                result.add_diagnostic("error", "helptags_failed", gen.summary())
-                result.message = f"docs --check: helptags failed: {gen.summary()}"
-                return result
-            generated_tags = (temp_doc / "tags").read_text(encoding="utf-8", errors="replace")
             existing_tags = tags_path.read_text(encoding="utf-8", errors="replace")
             if generated_tags != existing_tags:
                 result = Result(
@@ -506,33 +570,29 @@ def run_docs(config: AppConfig, *, check: bool = False) -> Result[dict[str, Any]
                 result.message = "docs --check: doc/tags out of date"
                 return result
         else:
-            gen = runner.run(
-                [nvim, "--headless", "-u", "NONE", "-i", "NONE", "-c", "helptags doc", "-c", "qa!"],
-                cwd=root,
-                env=isolated.env,
-                timeout=60,
-            )
-            if not gen.ok:
+            try:
+                safe_join(root, "doc/tags")
+            except PathSafetyError as exc:
+                return unsafe_failure(exc)
+            try:
+                atomic_write_bytes(
+                    tags_path, generated_tags.encode("utf-8"), overwrite=True
+                )
+            except OSError as exc:
                 result = Result(
                     data={"check": False, "doc_files": [_rel(root, p) for p in doc_files]},
                     exit_code=EXIT_ERROR,
                 )
-                result.add_diagnostic("error", "helptags_failed", gen.summary())
-                result.message = f"docs: helptags failed: {gen.summary()}"
-                return result
-            if not tags_path.is_file():
-                result = Result(
-                    data={"check": False, "doc_files": [_rel(root, p) for p in doc_files]},
-                    exit_code=EXIT_ERROR,
-                )
-                result.add_diagnostic("error", "helptags_missing", "doc/tags was not generated")
-                result.message = "docs: helptags generated no tags file"
+                result.add_diagnostic("error", "helptags_write_failed", str(exc))
+                result.message = f"docs: failed to write doc/tags: {exc}"
                 return result
 
         # Verify :help resolves the first doc file via runtimepath.
         topic = doc_files[0].name
         verify_script = (
-            "local ok,err=pcall(vim.cmd," + json.dumps(f"help {topic}") + ");"
+            "local ok,err=pcall(vim.api.nvim_cmd,{cmd='help',args={"
+            + json.dumps(topic)
+            + "}},{});"
             "if not ok then io.stderr:write(tostring(err));os.exit(1) end;"
             "local name=vim.fn.expand('%:t');io.stdout:write(name);io.stdout:flush()"
         )
