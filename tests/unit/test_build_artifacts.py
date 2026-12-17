@@ -160,7 +160,9 @@ def test_build_resolve_tag_rejects_tag_behind_head_and_records_commit(tmp_path: 
     with pytest.raises(_BuildStop) as excinfo:
         run._resolve_tag()
     assert excinfo.value.code == "source_tag_mismatch"
-    assert any(stage["name"] == "source_tag" and stage["status"] == "failed" for stage in run.stages)
+    assert any(
+        stage["name"] == "source_tag" and stage["status"] == "failed" for stage in run.stages
+    )
 
     _git(repo, git, "checkout", "-q", "v0.1.0")
     run2 = _run(repo, git=git)

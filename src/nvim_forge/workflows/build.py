@@ -34,7 +34,7 @@ from nvim_forge.errors import (
 from nvim_forge.paths import atomic_write_bytes, safe_join
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.workflows.checks import run_check
-from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
+from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
 from nvim_forge.workflows.test_runner import run_test
 
 ARTIFACT_MANIFEST_SCHEMA = "nvim-forge-artifacts/v1"
@@ -967,10 +967,7 @@ def _normalize_rockspec(text: str) -> str:
 
 
 def _project_root(config: AppConfig) -> Path:
-    try:
-        return find_project_root(config.cwd)
-    except ValueError as exc:
-        raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc
+    return resolve_project_root(config)
 
 
 def run_build(

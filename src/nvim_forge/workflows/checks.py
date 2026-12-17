@@ -17,11 +17,10 @@ from nvim_forge.errors import (
     EXIT_OK,
     EnvironmentProblemError,
     PathSafetyError,
-    UsageError,
 )
 from nvim_forge.paths import atomic_write_bytes, safe_join
 from nvim_forge.result import Result
-from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
+from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
 
 LUA_DIRS = ("lua", "plugin", "tests", "scripts")
 OPTIONAL_TOOL_ENV = {
@@ -31,10 +30,7 @@ OPTIONAL_TOOL_ENV = {
 
 
 def _project_root(config: AppConfig) -> Path:
-    try:
-        return find_project_root(config.cwd)
-    except ValueError as exc:
-        raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc
+    return resolve_project_root(config)
 
 
 def _resolve_optional(config: AppConfig, name: str) -> str | None:

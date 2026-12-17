@@ -18,7 +18,7 @@ from nvim_forge.errors import (
     UsageError,
 )
 from nvim_forge.result import DiagnosticLevel, Result
-from nvim_forge.workflows.isolated_env import create_isolated_env, find_project_root
+from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
 
 SUITES = ("unit", "integration", "ui", "all")
 DEFAULT_TIMEOUT = 300.0
@@ -26,10 +26,7 @@ REPORT_PROTOCOL = "nvim-forge.test/v1"
 
 
 def _project_root(config: AppConfig) -> Path:
-    try:
-        return find_project_root(config.cwd)
-    except ValueError as exc:
-        raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc
+    return resolve_project_root(config)
 
 
 def _parse_timeout(config: AppConfig, override: float | None) -> float:
