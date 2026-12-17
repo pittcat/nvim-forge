@@ -1,11 +1,12 @@
 # nvim-forge 最终交付报告
 
 - 版本：`nvim-forge 0.1.0`
-- 代码基线 commit：`1af6d3d`（最终报告与状态提交紧随其后；Phase 01–08 历史见 `git log --oneline`）
+- 代码基线 commit：`1af6d3d`（历史交付基线；复核修复提交见 `git log --oneline 0ee0247..HEAD`）
 - 状态：**发布准备完成（release preparation complete）** — **尚未**发布到 PyPI、LuaRocks 或 GitHub（未 push、未上传、未实际发布）
 - 日期：2026-12-17
-- 验收平台：Linux x86_64（实际执行）；macOS / Windows（CI 配置完成但未执行，标记 BLOCKED/未验证）
-- 最终验收：13/13 验收场景通过（Linux），全量自动化测试 **249 passed / 0 failed / 0 skipped**；P0/P1 缺陷全部关闭（无 P0）。
+- 验收平台：Linux x86_64（实际执行）；按项目负责人最新要求 CI 只验收 Linux，macOS / Windows 不在本轮支持评审范围内（历史矩阵文本保留）
+- 历史交付验收：13/13 验收场景通过（Linux），历史全量自动化测试 **249 passed / 0 failed / 0 skipped**（历史证据保留）
+- 复核修复更新（`PLAN_REVIEW.md`）：P0-01–P0-06、P1-01–P1-08、P2-01/P2-02 已修复并逐项提交；本地全量回归 **273 passed / 0 failed / 0 skipped**；逐模板 init 证据见 `reports/acceptance/14-init-templates.json`；远程 Linux CI 尚未执行。
 
 ## 1. 项目概览与目录结构
 
@@ -108,9 +109,11 @@ nvim-force/
 | 11 PROJECT-AGENT | PASS | Linux | 5 模板默认 MCP 契约全通过；缺 nvim-mcp 阻塞与 --no-mcp；init 补齐不覆盖业务；无项目级 Forge Skill | `reports/acceptance/11-project-agent.json` |
 | 12 MCP-DEBUG | PASS | Linux | 真实 nvim-mcp 沙箱复现按键失败→修复→重建验证→清理；工作实例未变 | `reports/acceptance/junit/12-MCP-DEBUG.xml`, `logs/12-MCP-DEBUG.log` |
 | 13 WITHOUT-FORGE | PASS | Linux | 干净环境按 README 完成 sync、新增功能+失败复现/修复、原生测试/smoke/stylua/语法检查、rockspec 与本地消费/回滚 | `reports/acceptance/13-without-forge.json` |
+| 14 INIT-TEMPLATES | PASS（复核新增） | Linux | 五模板 `new --no-mcp → init → init`：首次 exit 0 且业务文件哈希不变，二次 init 差异为空；记录工具版本 | `reports/acceptance/14-init-templates.json` |
 
-自动化测试统计（最终门禁与验收全量一致）：
-- 全量：**249 passed, 0 failed, 0 skipped**（`reports/acceptance/junit/FINAL-REGRESSION.xml`，`logs/FINAL-REGRESSION.log`；独立复跑 249 passed in 67.55s）。
+自动化测试统计（历史交付与复核修复分别记录）：
+- 历史全量：**249 passed, 0 failed, 0 skipped**（`reports/acceptance/junit/FINAL-REGRESSION.xml`，`logs/FINAL-REGRESSION.log`；历史独立复跑 249 passed in 67.55s）。
+- 复核修复后本地全量：**273 passed, 0 failed, 0 skipped**（2026-12-17，77.24s；Linux 本机工具路径下执行；远程 Linux CI 尚未运行）。
 - 分场景 JUnit：DEV-TEST 6、TEMPLATES 5、EXISTING-PROJECT 12、SKILL 2、PLATFORM 82、MCP-DEBUG 1、FINAL-REGRESSION 249，全部 0 失败。
 - 静态门禁：`uv lock --check`、`ruff check .`、`ruff format --check .`、`ty check src tests` 全部通过。
 
@@ -122,7 +125,17 @@ nvim-force/
 | D-02 | P1 | 生成 basic README 缺少无需 Forge 的发布/构建步骤；agent/rpc 未给出显式 `git tag` 命令，影响 WITHOUT-FORGE 指引 | `1af6d3d` | `tests/unit/test_template_catalog.py::test_readmes_document_native_release_steps_without_forge` PASS；验收 13 PASS |
 | D-03 | P2 | rpc README 命令拼写 `lsx sync` | `1af6d3d` | 同上模板 README 测试断言无 `lsx`；PASS |
 
-P0：无；P1：2 项全部关闭；P2：1 项关闭。无通过调整测试预期掩盖的功能失败。
+历史交付时：P0：无；P1：2 项全部关闭；P2：1 项关闭。
+
+复核修复（针对 `reports/PLAN_REVIEW.md`，2026-12-17）：
+- P0-01 五模板 init：`.nvim-forge.json` 保留模板/命名，旧项目安全检测或 `--template`；证据 `reports/acceptance/14-init-templates.json`。
+- P0-02/P0-04 并发与临时文件：独占创建登记、回滚只删本事务未替换文件；临时文件随机独占 fd 写入与原子替换。
+- P0-03 fmt/docs 路径：拒绝符号链接目录/悬空链接/多级链接/已有 tags 链接，docs 在隔离目录生成并安全写回。
+- P0-05 强制构建回滚：临时文件预生成、备份并恢复旧产物与 manifest。
+- P0-06/P1-01 启动与报告：dev 初始化异常终止；Lua/Python 要求至少一个通过用例；畸形报告结构化 exit 4。
+- P1-02 模板最低版本预检；P1-03 tag 提交与 HEAD 一致性；P1-04 publish 标签复用与先规划标签再构建；P1-05 Linux-only CI + JUnit/版本证据门禁；P1-06 测试镜像按需启用、加锁并原子准备；P1-07 状态与逐模板证据更新；P1-08 结构化 `:help` 参数调用与特殊文件名测试。
+- P2-01 共享项目根解析；P2-02 分离产物事务/rockspec 校验。
+- 本地门禁：ruff check/format、ty、`uv lock --check`、全量 pytest **273 passed / 0 skipped**；远程 Linux CI 未执行，客户端内验证仍为 client-unverified。
 
 ## 8. 已知限制与未验证内容
 
