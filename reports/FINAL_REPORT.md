@@ -6,7 +6,7 @@
 - 日期：2026-12-17
 - 验收平台：Linux x86_64（实际执行）；按项目负责人最新要求 CI 只验收 Linux，macOS / Windows 不在本轮支持评审范围内（历史矩阵文本保留）
 - 历史交付验收：13/13 验收场景通过（Linux），历史全量自动化测试 **249 passed / 0 failed / 0 skipped**（历史证据保留）
-- 复核修复更新（`PLAN_REVIEW.md`）：P0-01–P0-06、P1-01–P1-08、P2-01/P2-02 已修复并逐项提交；本地全量回归 **273 passed / 0 failed / 0 skipped**；逐模板 init 证据见 `reports/acceptance/14-init-templates.json`；远程 Linux CI 尚未执行。
+- 复核修复更新（`PLAN_REVIEW.md`）：P0-01–P0-06、P1-01–P1-08、P2-01/P2-02 已修复并逐项提交；本地全量回归 **277 passed / 0 failed / 0 skipped**；逐模板 init 证据见 `reports/acceptance/14-init-templates.json`；远程 Linux CI 尚未执行。
 
 ## 1. 项目概览与目录结构
 
@@ -113,7 +113,7 @@ nvim-force/
 
 自动化测试统计（历史交付与复核修复分别记录）：
 - 历史全量：**249 passed, 0 failed, 0 skipped**（`reports/acceptance/junit/FINAL-REGRESSION.xml`，`logs/FINAL-REGRESSION.log`；历史独立复跑 249 passed in 67.55s）。
-- 复核修复后本地全量：**273 passed, 0 failed, 0 skipped**（2026-12-17，77.24s；Linux 本机工具路径下执行；远程 Linux CI 尚未运行）。
+- 复核修复后本地全量：**277 passed, 0 failed, 0 skipped**（2026-12-17，68.51s；Linux 本机工具路径下执行；远程 Linux CI 尚未运行）。
 - 分场景 JUnit：DEV-TEST 6、TEMPLATES 5、EXISTING-PROJECT 12、SKILL 2、PLATFORM 82、MCP-DEBUG 1、FINAL-REGRESSION 249，全部 0 失败。
 - 静态门禁：`uv lock --check`、`ruff check .`、`ruff format --check .`、`ty check src tests` 全部通过。
 
@@ -135,7 +135,7 @@ nvim-force/
 - P0-06/P1-01 启动与报告：dev 初始化异常终止；Lua/Python 要求至少一个通过用例；畸形报告结构化 exit 4。
 - P1-02 模板最低版本预检；P1-03 tag 提交与 HEAD 一致性；P1-04 publish 标签复用与先规划标签再构建；P1-05 Linux-only CI + JUnit/版本证据门禁；P1-06 测试镜像按需启用、加锁并原子准备；P1-07 状态与逐模板证据更新；P1-08 结构化 `:help` 参数调用与特殊文件名测试。
 - P2-01 共享项目根解析；P2-02 分离产物事务/rockspec 校验。
-- 本地门禁：ruff check/format、ty、`uv lock --check`、全量 pytest **273 passed / 0 skipped**；远程 Linux CI 未执行，客户端内验证仍为 client-unverified。
+- 本地门禁：ruff check/format、ty、`uv lock --check`、全量 pytest **277 passed / 0 skipped**；远程 Linux CI 未执行，客户端内验证仍为 client-unverified。
 
 ## 8. 已知限制与未验证内容
 

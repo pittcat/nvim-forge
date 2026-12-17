@@ -19,7 +19,7 @@ P2-01/P2-02，已完成修复并逐项提交；2026-12-17 本地门禁结果：
 
 - `uv lock --check`、`uv run ruff check .`、`uv run ruff format --check .`、
   `uv run ty check src tests`：全部通过。
-- 指定本机已有 `lx`/`stylua` 后 `uv run pytest -q`：**273 passed, 0 failed, 0 skipped**（77.24 秒）。
+- 指定本机已有 `lx`/`stylua` 后 `uv run pytest -q`：**277 passed, 0 failed, 0 skipped**（68.51 秒）。
 - 逐模板 `new --no-mcp` → `init` → 重复 `init` 证据：
   [acceptance/14-init-templates.json](acceptance/14-init-templates.json)
   （五模板首次 init 退出码 0、业务文件哈希不变、二次 init 差异为空）。
