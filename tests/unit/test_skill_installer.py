@@ -4,6 +4,7 @@ import json
 import os
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -235,6 +236,63 @@ def test_install_conflicts_on_symlinks_and_unsafe_targets(tmp_path: Path) -> Non
     not_dir.write_text("x", encoding="utf-8")
     with pytest.raises(UsageError):
         install_skill(not_dir)
+
+
+def test_create_skill_zip_handles_symlink_targets_and_preserves_old_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("untouched\n", encoding="utf-8")
+    link_dest = tmp_path / "linked.zip"
+    try:
+        link_dest.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    with pytest.raises(ProjectExistsError):
+        create_skill_zip(link_dest)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"
+    assert link_dest.is_symlink()
+
+    create_skill_zip(link_dest, overwrite=True)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"
+    assert not link_dest.is_symlink()
+    assert zipfile.is_zipfile(link_dest)
+
+    dest = tmp_path / "existing.zip"
+    create_skill_zip(dest)
+    old_bytes = dest.read_bytes()
+    import nvim_forge.skill_bundle as bundle_mod
+
+    original_replace = bundle_mod.os.replace
+
+    def failing_replace(src: Any, dst: Any) -> None:
+        if str(dst).endswith("existing.zip"):
+            raise OSError("simulated replace failure")
+        original_replace(src, dst)
+
+    monkeypatch.setattr(bundle_mod.os, "replace", failing_replace)
+    with pytest.raises(OSError):
+        create_skill_zip(dest, overwrite=True)
+    assert dest.read_bytes() == old_bytes
+    assert not list(tmp_path.glob(".existing.zip.tmp-*"))
+
+
+def test_install_skill_ignores_predictable_temp_symlink(tmp_path: Path) -> None:
+    target = tmp_path / "skills"
+    skill_dir = target / SKILL_NAME
+    skill_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("untouched\n", encoding="utf-8")
+    predictable = skill_dir / f".SKILL.md.tmp-{os.getpid()}"
+    try:
+        predictable.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    install_skill(target)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"
+    assert predictable.is_symlink()
+    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8").startswith("---\n")
+    assert sorted(p.name for p in skill_dir.glob(".*.tmp-*")) == [predictable.name]
 
 
 def test_install_rollback_on_write_failure_for_fresh_and_update(
