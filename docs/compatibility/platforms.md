@@ -18,7 +18,10 @@ Local verification date: 2026-12-17.
   `0.13.0` (current stable) — with pinned SHA-256 checksums in
   `.github/scripts/install-tools.{sh,ps1}`.
 - **Minimum and stable versions are not yet confirmed by CI execution**; the
-  CI matrix is written but has not run in this repository state.
+  CI matrix is written but has not run in this repository state. The smoke
+  jobs also fetch pinned lazy.nvim, vim-plug and morph.nvim fixtures and run
+  the local/Git verification matrix on the minimum and stable Neovim jobs;
+  the TUI template is exercised on 0.12.7+.
 
 ## Pinned CI tools and sources
 
@@ -30,6 +33,9 @@ Local verification date: 2026-12-17.
 | nvim-mcp | 0.7.2 (`54b3df0fa360e2136af2084729ce6b6ede120f66`) | `cargo install --git https://github.com/pittcat/nvim-mcp --rev <rev> --locked` (Linux job artifact reused by MCP-enabled Linux jobs) |
 | Python | 3.12 | `astral-sh/setup-uv` |
 | uv | 0.11.7 | `astral-sh/setup-uv` pinned version |
+| lazy.nvim | `306a05526ada86a7b30af95c5cc81ffba93fef97` | `github.com/folke/lazy.nvim` pinned commit fetched by `.github/scripts/fetch-verify-tools.sh` |
+| vim-plug | `4c4e56b5f7384369927a075804b6a17de7644edd` | `github.com/junegunn/vim-plug` pinned commit; `plug.vim` SHA-256 `f2e856512c982063d0f4353744a29208e98fc622a474209e3a022969c974654a` verified before use |
+| morph.nvim | `v0.2.4` (`3d3d5ca1dfa52f3bad8cb90c18eb1c2c6baca6ba`) | `github.com/jrop/morph.nvim` pinned tag for TUI runtime/offline verification fixture |
 
 CI cache keys include runner OS/architecture, tool versions, `hashFiles('uv.lock', '**/lux.lock')`.
 Caches hold tool binaries, the uv download cache and cargo registries only —

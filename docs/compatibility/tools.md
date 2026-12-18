@@ -13,6 +13,23 @@ in code but are **not locally verified**; Phase 07 CI covers them.
 | `selene` | Lua linter | optional | missing locally | `NVIM_FORGE_SELENE` or `PATH` | `check` warning; optional |
 | `lua-language-server` | LuaLS | optional | missing locally | `NVIM_FORGE_LUALS` or `PATH` | optional diagnostic only |
 | `emmylua_ls` | EmmyLua LSP | optional | missing locally | `NVIM_FORGE_EMMYLUA` or `PATH` | optional diagnostic only |
+| `lazy.nvim` | Plugin-manager acceptance (`verify` / `scripts/verify.lua`) | explicit path; pinned revision below | `306a05526ada86a7b30af95c5cc81ffba93fef97` | `--lazy-path` or `NVIM_FORGE_LAZY_PATH` | verify `blocked` (exit 3) with preparation hint; never auto-installed |
+| `vim-plug` | Plugin-manager acceptance (`verify` / `scripts/verify.lua`) | explicit `plug.vim`; pinned revision below | `4c4e56b5f7384369927a075804b6a17de7644edd` (`plug.vim` SHA-256 `f2e856512c982063d0f4353744a29208e98fc622a474209e3a022969c974654a`) | `--plug-path` or `NVIM_FORGE_PLUG_PATH` | verify `blocked` (exit 3) with preparation hint; never auto-installed |
+| `morph.nvim` | TUI runtime dependency and offline verification fixture | tag `v0.2.4` (`3d3d5ca1dfa52f3bad8cb90c18eb1c2c6baca6ba`) | `v0.2.4` | manager declaration or `--morph-path` | TUI install/feature fails or blocks with pinned-version guidance; never auto-installed |
+
+### Plugin-manager verification pins (2026-12-18)
+
+The two scoped managers are `lazy.nvim` and `vim-plug`; both are pinned by
+full Git commit for reproducible acceptance and are passed explicitly to the
+generated `scripts/verify.lua` or Forge `verify` (missing paths produce
+`blocked`, never a silent download). `plug.vim` is additionally verified by
+SHA-256 in tests and CI (`tests/support/verify_assets.py`,
+`.github/scripts/fetch-verify-tools.sh`). `morph.nvim` stays pinned at tag
+`v0.2.4`; offline TUI acceptance uses `--morph-path` pointing at a local
+`v0.2.4` copy containing `lua/morph.lua` (a Lux `src` tree containing
+`morph.lua` is also accepted). Real remote verification requires an explicit
+credential-free HTTPS repository and full 40-hex commit; it is kept distinct
+from local/Git results and is never silently substituted.
 
 Neovim probe details:
 - Lua implementation is detected from `jit.version`; native C modules must be

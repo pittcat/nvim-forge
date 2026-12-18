@@ -329,3 +329,27 @@ def test_load_artifacts_manifest_handles_bad_schema(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded["schema_version"] == ARTIFACT_MANIFEST_SCHEMA
     assert EXIT_OK == 0
+
+
+def test_publish_dry_run_and_disabled_execute_never_run_commands(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _make_project(tmp_path)
+    before = _snapshot(tmp_path)
+    calls: list[tuple[object, object]] = []
+
+    def fail_run(self, *args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("publish must not execute external commands")
+
+    monkeypatch.setattr(CommandRunner, "run", fail_run)
+    dry = run_publish(_config(tmp_path))
+    assert dry.ok, dry.message
+    assert calls == []
+    assert _snapshot(tmp_path) == before
+
+    attempted = run_publish(_config(tmp_path), execute=True, confirm=True)
+    assert attempted.exit_code == EXIT_BUILD
+    assert any(d.code == "publish_not_performed" for d in attempted.diagnostics)
+    assert calls == []
+    assert _snapshot(tmp_path) == before

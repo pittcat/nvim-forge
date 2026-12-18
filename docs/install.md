@@ -79,6 +79,10 @@ the environment override first, then `PATH`:
 | `NVIM_FORGE_LUALS`, `NVIM_FORGE_EMMYLUA` | Optional Lua language server paths reported by `doctor` |
 | `NVIM_FORGE_REQUIRE_OPTIONAL` | Treat configured optional tools as required in `check` |
 | `NVIM_FORGE_TEST_TIMEOUT` | Timeout seconds for generated project test runs |
+| `NVIM_FORGE_VERIFY_TIMEOUT` | Per-process timeout seconds for `verify` (default 180) |
+| `NVIM_FORGE_LAZY_PATH` | Explicit lazy.nvim checkout directory for `verify` (contains `lua/lazy/init.lua`) |
+| `NVIM_FORGE_PLUG_PATH` | Explicit vim-plug `plug.vim` file for `verify` |
+| `NVIM_FORGE_MORPH_PATH` | Explicit local `morph.nvim` v0.2.4 copy for TUI verification (offline) |
 | `NVIM_FORGE_UPDATE_SCREENSHOTS=1` | Explicitly rewrite committed UI screenshot baselines |
 
 `nvim-forge doctor --json` reports native toolchain, optional tools,
@@ -92,9 +96,13 @@ The Forge CLI does not read, print or store API tokens.
 |---|---|---|---|
 | `basic` | 0.10.0 | none | Git/pack (`runtimepath`, pack dirs), LuaRocks rockspec |
 | `library` | 0.10.0 (tests) | none | copy `lua/`, LuaRocks rockspec |
-| `tui` | 0.12.0 | `morph-nvim` `v0.2.4` (Git-only) | Git/pack with pinned `morph.nvim`; **not LuaRocks publishable** |
+| `tui` | 0.12.0 | `morph-nvim` `v0.2.4` (Git-only) | Git/pack with pinned `morph.nvim`; lazy.nvim/vim-plug guides; **not LuaRocks publishable** |
 | `agent` | 0.10.0 | none | Git/pack, LuaRocks rockspec |
 | `rpc` | 0.10.0 | none | Git/pack, LuaRocks rockspec |
+
+Every template README documents lazy.nvim and vim-plug local/remote
+installation, first use, diagnosis, safe uninstall and a no-Forge release
+checklist with `scripts/verify.lua` / `--gate`.
 
 The full dependency/license matrix is in [docs/templates.md](templates.md).
 Release packaging, LuaRocks verification and offline notes are in

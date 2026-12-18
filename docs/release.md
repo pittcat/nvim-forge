@@ -14,8 +14,9 @@ uv build
 uv run nvim-forge skill export --output dist/nvim-forge-skill-0.1.0.zip --json
 ```
 
-The wheel/sdist contain all templates, project rules, client config templates
-and the complete global `nvim-forge` skill tree. The standalone skill zip can
+The wheel/sdist contain all templates (including `scripts_verify*.lua.j2`),
+project rules, client config templates and the complete global `nvim-forge`
+skill tree. The standalone skill zip can
 be extracted independently (top-level `nvim-forge/SKILL.md`, eight references
 and `.nvim-forge-manifest.json` with version, file list and SHA-256 hashes).
 
@@ -145,6 +146,60 @@ Checked on 2026-12-17 via `https://pypi.org/pypi/<name>/json`:
 
 No rename/rebrand was performed; availability can change.
 
+### Plugin-manager verification evidence (lazy.nvim and vim-plug)
+
+Release readiness requires both managers to pass the required stages on the
+**same candidate commit** installed from Git:
+
+```bash
+# Candidate commit verification (native entry, no Forge required):
+nvim -l scripts/verify.lua --manager all --source git \
+  --lazy-path /path/to/lazy.nvim --plug-path /path/to/plug.vim --json > verify-git.json
+nvim -l scripts/verify.lua --gate --report verify-git.json \
+  --expected-commit "$(git rev-parse HEAD)" --json
+```
+
+Forge wrapper: `nvim-forge verify --manager all --source git --lazy-path ...
+--plug-path ... --json` runs the same script and validates
+`nvim-forge.verify/v1` (required stages, skipped reasons, cleanup/status
+consistency). For TUI add `--morph-path /path/to/morph.nvim` offline (pinned
+v0.2.4) or allow the pinned dependency installation.
+
+- **Gate requirements:** both `lazy` and `vim-plug` results present (single
+  combined report or two separate reports), `source: git`, each manager's
+  actual `commit` equal to `--expected-commit`, all required stages `passed`,
+  and `cleanup.status: passed`. Stale reports/commit mismatch, a missing
+  manager, local-only passes, skipped required stages or cleanup failure are
+  rejected (exit 4; corrupted/missing report exit 1). Archive reports with
+  manager versions, Neovim version, source and commit; never infer release
+  success from file presence or historical reports.
+- **Evidence separation:** `local` proves the working tree only; `git` proves
+  the committed candidate through a temporary read-only `file://` mirror;
+  `remote` proves an explicitly supplied credential-free HTTPS repository and
+  full commit, checks the actual installed HEAD, and is reported separately.
+  If remote is not executed, record "remote unverified" and never reuse the
+  `git` result.
+- **Tools/pins:** `lazy.nvim` commit `306a05526ada86a7b30af95c5cc81ffba93fef97`;
+  `vim-plug` commit `4c4e56b5f7384369927a075804b6a17de7644edd` with `plug.vim`
+  SHA-256 `f2e856512c982063d0f4353744a29208e98fc622a474209e3a022969c974654a`;
+  `morph.nvim` tag `v0.2.4` (`3d3d5ca1dfa52f3bad8cb90c18eb1c2c6baca6ba`).
+  Missing manager paths are blocked with preparation steps; Forge never
+  installs them silently. CI smoke jobs fetch these pinned tools via
+  `.github/scripts/fetch-verify-tools.sh`; the explicit `verify-remote` job is
+  separately gated by `workflow_dispatch`.
+- **Publish behavior unchanged:** `nvim-forge publish --dry-run` stays offline
+  with no writes/commands, `--execute --confirm` performs no implicit
+  installation/upload (`publish_not_performed`), Git-only LuaRocks
+  restrictions remain (`publish_restricted`), and verification evidence is a
+  separate release-checklist gate rather than an implicit publish step.
+- **Template acceptance matrix:** five templates × two managers for local and
+  Git, with per-template success evidence and negative cases (broken entry,
+  missing pinned morph, transport interruption, server timeout, shadowed
+  library module, error commit, dead network, timeout, cleanup failure, path
+  escape, same-name global plugin, repeated runs), plus README install snippet
+  replay. Reports are generated per Neovim version/source; minimum/stable CI
+  coverage remains unverified locally until GitHub Actions runs.
+
 ## 3. Plugin distribution verification
 
 - **Git/pack**: generated `README.md` includes lazy.nvim and `vim.pack`/pack
@@ -175,9 +230,15 @@ No rename/rebrand was performed; availability can change.
     + artifact upload.
   - `mcp-binary`: builds `nvim-mcp` 0.7.2 from pinned revision
     `54b3df0fa360e2136af2084729ce6b6ede120f66` and uploads the Linux binary.
-  - `smoke` matrix: Ubuntu min Neovim `0.10.4` (no MCP), Ubuntu tui minimum
-    `0.12.7` (MCP), Ubuntu stable `0.13.0` full unit/integration/e2e (MCP),
-    `macos-14` native core flow, `windows-latest` native core flow.
+  - `smoke` matrix: Ubuntu min Neovim `0.10.4` (no MCP; includes non-tui
+    verification matrix), Ubuntu tui minimum `0.12.7` (MCP; includes TUI
+    verification), Ubuntu stable `0.13.0` full unit/integration/e2e (MCP),
+    `macos-14` native core flow, `windows-latest` native core flow. Each job
+    fetches pinned lazy.nvim/vim-plug/morph.nvim fixtures through
+    `.github/scripts/fetch-verify-tools.sh` and records versions.
+  - `verify-remote`: explicit manual `workflow_dispatch` job (`run_remote_verify`)
+    that runs the remote HTTPS verification fixture tests separately; regular
+    smoke jobs stay offline for remote inputs.
 - All test/build jobs use `permissions: contents: read`, no publish tokens, and
   read-only GitHub Actions.
 - `.github/workflows/release.yml`: manual `workflow_dispatch`, protected

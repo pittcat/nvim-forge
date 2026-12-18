@@ -71,6 +71,128 @@ Native `scripts/test.lua` exit codes: `0` pass, `1` test failure/empty cases,
 `2` invalid arguments, `3` missing `mini.test` (run `lx sync`). It resolves the
 project root from its own path, so it works from any cwd.
 
+## Plugin-manager verification (native and Forge)
+
+Every generated template ships a standalone `scripts/verify.lua` (with
+`scripts/verify/managers.lua` and template-specific `scripts/verify/feature.lua`).
+It has no Python, uv, Forge or `mini.test` dependency and runs from the project
+root:
+
+```bash
+nvim -l scripts/verify.lua --manager all --source local \
+  --lazy-path /path/to/lazy.nvim --plug-path /path/to/plug.vim --json
+nvim -l scripts/verify.lua --manager all --source git \
+  --lazy-path /path/to/lazy.nvim --plug-path /path/to/plug.vim --json
+# tui offline dependency copy:
+nvim -l scripts/verify.lua --manager all --source local \
+  --lazy-path /path/to/lazy.nvim --plug-path /path/to/plug.vim \
+  --morph-path /path/to/morph.nvim --json
+# trusted remote HTTPS repository at an explicit full commit:
+nvim -l scripts/verify.lua --manager lazy --source remote \
+  --repo https://github.com/OWNER/REPO --commit <40-hex-sha> \
+  --lazy-path /path/to/lazy.nvim --json
+```
+
+Sources and evidence:
+
+- `local` references the working tree only (no copy), verifies the source tree
+  is unchanged, removes the reference, and confirms a fresh process no longer
+  resolves the command/module while preserving a sentinel dependency.
+- `git` creates a temporary read-only local `file://` Git mirror for the
+  committed `HEAD`, lets the real manager install it, checks the managed copy's
+  real path independence and `HEAD`, runs a fresh process with first-use/
+  config/feature/health assertions, runs `:Lazy clean` or `:PlugClean` only in
+  the dedicated temporary root, and checks removal plus sentinel preservation.
+  Uncommitted changes are ignored and reported (`uncommitted_changes_ignored`).
+- `remote` requires `--repo` (credential-free HTTPS) and full 40-hex `--commit`
+  and verifies the actual installed `HEAD`; it is kept separate from `git`
+  results and must be archived as unverified if not executed.
+- `lazy.nvim` specs specify `main` and triggering `cmd` (and `opts`) and never
+  pre-require the module or run health before first use; `vim-plug` configures
+  `setup(...)` after `plug#end()`. Plugin templates wait for `:checkhealth`
+  success and no errors while retaining warning text; `library` only uses the
+  module API (`require` + `clamp`).
+- Every combination uses fresh temporary HOME/XDG/manager root/lock/cache,
+  starts outside the project, clears inherited Lua paths/startup/Git rewrites,
+  disables manager auto-update/local specs, and validates path traversal,
+  symlink escapes and credential URLs. Temporary cleanup rechecks ownership and
+  real paths; plugin code still has system permissions (only run trusted
+  commits; remote checks use credential-free isolated environments).
+- Manager files are explicit (`--lazy-path`, `--plug-path`, optional
+  `--morph-path` for TUI); missing inputs are `blocked` with preparation steps
+  and exit 3, never silently installed. TUI pins `morph.nvim` v0.2.4.
+- Statuses are `passed`, `failed`, `blocked`, `skipped`; stages include
+  `prepare`, `install`, `startup`, `first_use`, `config`, `feature`, `health`,
+  `uninstall`, `post_uninstall`, `cleanup` (`library` omits command-specific
+  stages). `--json` writes exactly one object to stdout; logs go to stderr.
+  Native exit codes: `0` all passed, `1` internal/report corruption, `2` usage
+  error, `3` blocked environment, `4` feature/uninstall/cleanup failure.
+- Feature assertions live in each template's `scripts/verify/feature.lua`;
+  authors update them with core behavior changes. The verification matrix
+  covers all five templates with both managers for local and Git sources, plus
+  negative cases (missing/broken entry, missing morph, transport interruption,
+  server timeout, shadowed library module, wrong/dead remote, timeout, cleanup
+  failure, path escape and same-name global plugin isolation). Generated README
+  install snippets are extracted and replayed in isolated Neovim by
+  `tests/integration/test_verify_managers.py`.
+
+Release evidence gate (generated project, no Forge):
+
+```bash
+nvim -l scripts/verify.lua --manager all --source git --json > verify-git.json
+nvim -l scripts/verify.lua --gate --report verify-git.json \
+  --expected-commit "$(git rev-parse HEAD)" --json
+```
+
+The gate requires both `lazy` and `vim-plug` manager results (one combined
+report or two separate reports), `source: git`, each manager commit equal to
+the expected candidate commit, all required stages passed and cleanup passed.
+Stale reports, missing managers, local-only passes or cleanup failures are
+rejected (exit 4; corrupted report exit 1). Exit 0 only for complete evidence.
+
+### Forge `verify`
+
+`nvim-forge verify` invokes the same native entry through `NeovimAdapter` and
+`CommandRunner`, validates the `nvim-forge.verify/v1` report (schema,
+requested manager/source, required stages, skipped-stage reasons, manager
+status/cleanup consistency and commit presence), and returns the same
+conclusions. Flags mirror the native entry: `--manager lazy|vim-plug|all`
+(default `all`), `--source local|git|remote` (default `local`),
+`--lazy-path`, `--plug-path`, `--morph-path`, `--repo`/`--commit` (remote),
+`--timeout` (or `NVIM_FORGE_VERIFY_TIMEOUT`, default 180s) and `--json`.
+Manager paths also fall back to `NVIM_FORGE_LAZY_PATH`,
+`NVIM_FORGE_PLUG_PATH` and `NVIM_FORGE_MORPH_PATH`. Exit precedence for mixed
+results: internal error/report corruption `1`, feature/uninstall/cleanup
+failure `4`, blocked environment `3`, success `0`; usage errors exit `2`. The
+first manager failure never prevents checking the other manager. Missing
+`scripts/verify.lua`, `scripts/verify/managers.lua` or
+`scripts/verify/feature.lua` reports the missing paths and suggests
+`nvim-forge init` (which fills missing files without overwriting existing
+ones). Logs are redacted for secret-looking environment values and URL
+credentials. `nvim-forge publish --dry-run` remains offline/no-write and does
+not install or run verification implicitly.
+
+Verification test coverage:
+
+- `tests/integration/test_verify_native.py`: native basic local both managers,
+  custom names/space paths, missing managers, invalid config, isolation from
+  Forge/Python/mini.test, native-vs-Forge stage parity.
+- `tests/integration/test_verify_managers.py`: Git/HTTPS-remote installs and
+  HEAD checks, missing files/broken entry, timeout, network-off with local Git
+  mirror, cleanup failure, symlink escape, inherited same-name global plugin,
+  consecutive runs, full five-template matrix with negative cases, README
+  snippet replay, release gate acceptance/rejections.
+- `tests/unit/test_verify_workflow.py` and `tests/unit/test_cli.py`: selection,
+  argument validation, corrupted/missing reports, subprocess exceptions,
+  partial/mixed results, timeout cleanup reporting, redaction and CLI JSON/human
+  output.
+- CI pins `lazy.nvim` and `vim-plug` commits (and `plug.vim` SHA-256) and
+  `morph.nvim` v0.2.4 in `.github/scripts/fetch-verify-tools.sh`; an explicit
+  `verify-remote` workflow_dispatch job runs the remote HTTPS fixture tests
+  separately from regular smoke jobs. Local macOS execution verified the
+  verify suites on Neovim 0.13.0; GitHub Actions and minimum-version/Windows
+  jobs remain unverified until CI runs.
+
 ## Forge workflows
 
 ### `nvim-forge dev [--headless] [--keep-env]`
@@ -101,6 +223,25 @@ project root from its own path, so it works from any cwd.
 - `--keep-artifacts` keeps the sandbox and reports artifact paths for
   `runner-report.json` and `test.log`; without it the sandbox is removed and
   failure details are included in diagnostics/JSON.
+
+### `nvim-forge verify [--manager lazy|vim-plug|all] [--source local|git|remote] [--lazy-path DIR] [--plug-path FILE] [--morph-path DIR] [--repo URL --commit SHA] [--timeout SECONDS] [--json]`
+- Runs the generated project's `scripts/verify.lua` via Neovim in the current
+  project root with explicit manager/dependency inputs (flags or
+  `NVIM_FORGE_LAZY_PATH`/`NVIM_FORGE_PLUG_PATH`/`NVIM_FORGE_MORPH_PATH`); never
+  installs tools silently. TUI uses `morph.nvim` v0.2.4 (`--morph-path` for
+  offline copies). Remote requires a credential-free HTTPS `--repo` and full
+  40-hex `--commit`.
+- Preserves every manager result (first failure does not stop the other),
+  validates `nvim-forge.verify/v1` schema/required stages/cleanup/status
+  consistency, rejects corrupted or missing JSON with `verify_report_invalid`,
+  redacts secret-looking env values and URL credentials, and kills child
+  process trees on timeout (`verify_timeout`, cleanup reported failed because
+  it could not be confirmed).
+- Exit codes: `0` all managers passed; `1` internal error or corrupted report;
+  `2` usage/invalid input; `3` environment blocked (missing manager/morph or
+  `blocked` result); `4` feature/uninstall/cleanup failure. Mixed priority:
+  internal/report error > verification failure > blocked. Missing verification
+  scripts report paths and an `nvim-forge init` hint.
 
 ### `nvim-forge check [--json]`
 - Required tools: `nvim` (probe compatibility) and `lx`; missing/incompatible
@@ -183,6 +324,8 @@ remove only this run's temporary directory. Real-subprocess coverage lives in
 | `NVIM_FORGE_STYLUA/SELENE/EMMYLUA/LUALS` | Optional tool overrides |
 | `NVIM_FORGE_REQUIRE_OPTIONAL` | Comma-separated optional tools treated as CI-required by `check` |
 | `NVIM_FORGE_TEST_TIMEOUT` | Seconds before the test workflow kills the run |
+| `NVIM_FORGE_VERIFY_TIMEOUT` | Per-process timeout seconds for `verify`/native script (default 180) |
+| `NVIM_FORGE_LAZY_PATH` / `NVIM_FORGE_PLUG_PATH` / `NVIM_FORGE_MORPH_PATH` | Explicit manager/dependency paths for `verify` (or pass flags) |
 | `NVIM_FORGE_UPDATE_SCREENSHOTS=1` | Explicitly regenerate UI reference screenshots |
 
 ## Failure gates verified

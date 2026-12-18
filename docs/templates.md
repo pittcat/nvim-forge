@@ -16,7 +16,8 @@ explicit `--template`.
 
 - `src/nvim_forge/templates/_shared/files/`: `.gitignore`, `.luarc.json`,
   `stylua.toml`, `selene.toml`, `tests/minimal_init.lua`, `scripts/test.lua`,
-  `scripts/dev.lua` — referenced by every manifest via `shared/files/...`
+  `scripts/dev.lua`, `scripts/verify.lua`, `scripts/verify/managers.lua` —
+  referenced by every manifest via `shared/files/...`
   (`scaffolding/manifest.py` resolves shared sources; `scaffolding/render.py`
   loads all template sources from packaged resources).
 - Shared Python layers reused by all templates: manifest loading/validation,
@@ -27,11 +28,17 @@ explicit `--template`.
 
 ## Template matrix
 
+Each template also renders `scripts/verify/feature.lua` with template-specific
+first-use/config/feature/health assertions, and its README/help contain
+lazy.nvim and vim-plug local/remote installation, configuration, expected
+first operation, diagnosis, safe uninstall, native verification and a no-Forge
+release checklist; `OWNER` and version/tag replacement are explicit.
+
 | Template | Purpose | Entry / modules | min_nvim | Runtime deps | Test suites | Consumer install |
 |---|---|---|---|---|---|---|
 | `basic` | Plugin with `setup`, `:Command`, status API, `checkhealth` | `plugin/<ns>.lua`, `lua/<ns>/{init,config,health}.lua` | 0.10.0 | none | unit, integration, ui | Git/pack, rockspec |
 | `library` | Pure Lua deterministic library (no `vim`), validation, errors | `lua/<ns>/init.lua` (no plugin entry) | 0.10.0 (tests) | none | unit + standalone pure-Lua spec (Lua 5.1/LuaJIT) | copy `lua/`, rockspec |
-| `tui` | Interactive floating status panel via morph.nvim, keys/cleanup/screen | `plugin/<ns>.lua`, `lua/<ns>/{init,config,panel,health}.lua` | 0.12.0 | `morph-nvim` v0.2.4 (Git) | unit, integration, ui | **Git only** (pinned morph.nvim) |
+| `tui` | Interactive floating status panel via morph.nvim, keys/cleanup/screen | `plugin/<ns>.lua`, `lua/<ns>/{init,config,panel,health}.lua` | 0.12.0 | `morph-nvim` v0.2.4 (Git) | unit, integration, ui | **Git only** (pinned morph.nvim; lazy.nvim/vim-plug guides) |
 | `agent` | Replaceable-transport streaming sessions, state machine, cancel/timeout, streaming UI, mock CLI | `plugin/<ns>.lua`, `lua/<ns>/{init,config,transport,session,ui,health}.lua`, `scripts/mock_agent_cli.lua` | 0.10.0 | none | unit, integration | Git/pack, rockspec |
 | `rpc` | Local JSON-RPC 2.0 over stdio, strict Content-Length framing, timeout/cancel/shutdown | `plugin/<ns>.lua`, `lua/<ns>/{init,config,framing,client,health}.lua`, `scripts/mock_rpc_server.lua` | 0.10.0 | none | unit, integration | Git/pack, rockspec |
 
@@ -119,11 +126,32 @@ verification, and are not claimed.
 
 | Template | Unit / API | Integration | UI / screen | Native workflow | Consumer verification |
 |---|---|---|---|---|---|
-| `basic` | config/setup/status/health + smoke | command lazy require, health buffer | 80x24 status buffer, keys, committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git/pack runtimepath (Phase 03/07) + rockspec (Phase 07) |
-| `library` | mini.test unit + pure Lua 5.1 + LuaJIT spec | Neovim require (no plugin entry) | N/A (no window/command requirements) | `lua` pure spec, `nvim -l` pure spec, smoke, unit, docs, stylua | copy `lua/` pure Lua 5.1 + Neovim require; rockspec generated & syntax-checked |
-| `tui` | config validation | open window/extmarks/keymaps/keys/state/close/external WinClosed/repeat cleanup | screen text + key change + `q` close + committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git pack/start with pinned `morph.nvim` copied from installed tree; panel renders & cleans |
-| `agent` | config + state machine/events/cancel/failure/timeout/repeat cleanup | child Neovim streaming UI, `c`/`q`, WinClosed, repeat cleanup, real mock CLI stream/fail/cancel | buffer state/response/error/cancel updates | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start fixture session completes; no Forge/.lux |
-| `rpc` | strict framing + client state machine (fake transport) | real stdio mock server roundtrip, concurrent ids, malformed frame, timeout, cancel, shutdown/exit | N/A | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start framing + real stdio echo/shutdown with copied mock server |
+| `basic` | config/setup/status/health + smoke | command lazy require, health buffer | 80x24 status buffer, keys, committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git/pack runtimepath (Phase 03/07) + rockspec (Phase 07); manager verify: command notification includes project name/custom prefix |
+| `library` | mini.test unit + pure Lua 5.1 + LuaJIT spec | Neovim require (no plugin entry) | N/A (no window/command requirements) | `lua` pure spec, `nvim -l` pure spec, smoke, unit, docs, stylua | copy `lua/` pure Lua 5.1 + Neovim require; rockspec generated & syntax-checked; manager verify: `require` + `clamp` boundaries, no command |
+| `tui` | config validation | open window/extmarks/keymaps/keys/state/close/external WinClosed/repeat cleanup | screen text + key change + `q` close + committed baseline | `lx sync`, smoke, unit/integration/ui, dev, docs, stylua | Git pack/start with pinned `morph.nvim` copied from installed tree; panel renders & cleans; manager verify: open/+/−/q, window+buffer cleanup (`--morph-path` offline) |
+| `agent` | config + state machine/events/cancel/failure/timeout/repeat cleanup | child Neovim streaming UI, `c`/`q`, WinClosed, repeat cleanup, real mock CLI stream/fail/cancel | buffer state/response/error/cancel updates | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start fixture session completes; no Forge/.lux; manager verify: terminal completed response, close leaves no active task; interruption fails |
+| `rpc` | strict framing + client state machine (fake transport) | real stdio mock server roundtrip, concurrent ids, malformed frame, timeout, cancel, shutdown/exit | N/A | `lx sync`, smoke, unit/integration, dev, docs, stylua | Git pack/start framing + real stdio echo/shutdown with copied mock server; manager verify: status + echo response + client/server exit; server timeout fails |
 
 MacOS/Windows execution and minimum/stable Neovim matrix are verified in Phase
 07 CI; anything not executed is reported as unverified.
+
+
+## Manager verification matrix (generated projects)
+
+Each template is verified through both lazy.nvim and vim-plug in isolated
+Neovim processes for `--source local` and `--source git` (plus explicit HTTPS
+`remote` with a trusted repository/commit). Feature assertions per matrix row:
+
+| Template | First operation | Success evidence | Negative case covered |
+|---|---|---|---|
+| `basic` | run generated status command | notification has project name + custom prefix | proxy command exists but module entry is broken |
+| `tui` | open panel, press keys, close | count changes, window/buffer cleanup, pinned morph.nvim | missing pinned morph.nvim |
+| `agent` | open streaming UI | deterministic local response reaches `completed`, close leaves no active task | simulated transport interruption |
+| `rpc` | view status and local request | echo matches request, client and subprocess exit | server timeout (`-32001`) |
+| `library` | `require` then `clamp` | clamped boundary/interior values, no plugin command | module shadowed by same-name file |
+
+`scripts/verify/feature.lua` is the assertion source; authors update it with
+behavior changes. README install snippets are replayed by tests to prevent guide
+and script drift. Release evidence requires both managers on the same Git
+candidate commit with all required stages/cleanup passed and is gated by
+`scripts/verify.lua --gate --report ... --expected-commit ...`.

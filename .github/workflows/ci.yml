@@ -5,6 +5,12 @@ on:
     branches: [master, main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_remote_verify:
+        description: "Run explicit remote HTTPS verification fixture tests"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -23,6 +29,11 @@ env:
   NVIM_MIN: "0.10.4"
   NVIM_TUI_MIN: "0.12.7"
   NVIM_STABLE: "0.13.0"
+  LAZY_NVIM_REV: "306a05526ada86a7b30af95c5cc81ffba93fef97"
+  PLUG_VIM_REV: "4c4e56b5f7384369927a075804b6a17de7644edd"
+  PLUG_VIM_SHA256: "f2e856512c982063d0f4353744a29208e98fc622a474209e3a022969c974654a"
+  MORPH_NVIM_TAG: "v0.2.4"
+  MORPH_NVIM_REV: "3d3d5ca1dfa52f3bad8cb90c18eb1c2c6baca6ba"
 
 jobs:
   lint:
@@ -205,6 +216,14 @@ jobs:
       - name: Sync locked Python environment
         shell: bash
         run: uv sync --locked
+      - name: Cache pinned verification tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/verify-tools
+          key: verify-tools-${{ runner.os }}-${{ runner.arch }}-lazy-${{ env.LAZY_NVIM_REV }}-plug-${{ env.PLUG_VIM_SHA256 }}-morph-${{ env.MORPH_NVIM_REV }}
+      - name: Fetch pinned plugin-manager verification tools
+        shell: bash
+        run: bash .github/scripts/fetch-verify-tools.sh
       - name: Record tool versions
         shell: bash
         run: |
@@ -233,6 +252,19 @@ jobs:
         run: |
           uv run pytest -q --junitxml="$RUNNER_TEMP/junit/tui.xml" \
             tests/integration/test_templates_real.py -k "tui"
+      - name: Run verification matrix at minimum Neovim (min, non-tui)
+        if: matrix.scope == 'min'
+        shell: bash
+        run: |
+          uv run pytest -q --junitxml="$RUNNER_TEMP/junit/verify-min.xml" \
+            tests/integration/test_verify_native.py \
+            tests/integration/test_verify_managers.py -k "not tui"
+      - name: Run TUI verification matrix at minimum Neovim (tui)
+        if: matrix.scope == 'tui'
+        shell: bash
+        run: |
+          uv run pytest -q --junitxml="$RUNNER_TEMP/junit/verify-tui.xml" \
+            tests/integration/test_verify_managers.py -k "tui"
       - name: Run full verification suite (full)
         if: matrix.scope == 'full'
         shell: bash
@@ -250,4 +282,47 @@ jobs:
           path: |
             ${{ runner.temp }}/junit/*.xml
             ${{ runner.temp }}/versions-${{ matrix.name }}.txt
+          if-no-files-found: error
+
+  verify-remote:
+    name: Remote HTTPS verification (explicit)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_remote_verify == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: false
+      - name: Install pinned tools
+        uses: ./.github/actions/setup-tools
+        with:
+          nvim-version: ${{ env.NVIM_STABLE }}
+          with-mcp: false
+          uv-version: ${{ env.UV_VERSION }}
+          lux-version: ${{ env.LUX_VERSION }}
+          stylua-version: ${{ env.STYLUA_VERSION }}
+          nvim-mcp-rev: ${{ env.NVIM_MCP_REV }}
+      - name: Fetch pinned plugin-manager verification tools
+        shell: bash
+        run: bash .github/scripts/fetch-verify-tools.sh
+      - name: Sync locked Python environment
+        shell: bash
+        run: uv sync --locked
+      - name: Run explicit remote HTTPS verification tests
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          uv run pytest -q --junitxml="$RUNNER_TEMP/junit/verify-remote.xml" \
+            tests/integration/test_verify_managers.py -k "remote"
+      - name: Enforce no skipped required tests
+        shell: bash
+        run: |
+          uv run python .github/scripts/check_junit.py "$RUNNER_TEMP/junit/verify-remote.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-verify-remote
+          path: ${{ runner.temp }}/junit/verify-remote.xml
           if-no-files-found: error

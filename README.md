@@ -76,8 +76,10 @@ existing project directory itself. Name normalization previews the mapping:
 Generated projects contain `AGENTS.md` + `CLAUDE.md` pointing to the same
 `.agents/rules/`, local nvim-mcp skills in `.agents/skills/` and
 `.claude/skills/`, `.mcp.json` + `.codex/config.toml` (when MCP is enabled),
-native tests (`tests/smoke.lua`), `scripts/dev.lua`, `doc/`, `lux.toml` and
-rules — no Python/uv/Forge runtime requirement for plugin consumers.
+native tests (`tests/smoke.lua`), `scripts/dev.lua`, `scripts/verify.lua` plus
+`scripts/verify/managers.lua` and `scripts/verify/feature.lua` (native
+lazy.nvim/vim-plug acceptance without Forge), `doc/`, `lux.toml` and rules — no
+Python/uv/Forge runtime requirement for plugin consumers.
 
 ## Project workflows
 
@@ -87,6 +89,9 @@ HOME/XDG/temp/RPC sandbox and never read user Neovim config):
 ```bash
 uv run nvim-forge dev [--headless] [--keep-env]
 uv run nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
+uv run nvim-forge verify [--manager lazy|vim-plug|all] [--source local|git|remote]
+  [--lazy-path DIR] [--plug-path FILE] [--morph-path DIR]
+  [--repo HTTPS_URL --commit 40HEX] [--timeout SECONDS] [--json]
 uv run nvim-forge check [--json]
 uv run nvim-forge fmt [--check]
 uv run nvim-forge docs [--check]
@@ -98,6 +103,15 @@ uv run nvim-forge publish [--dry-run] [--target git|luarocks|all] [--json]
   pinned as a Lux Git test dependency), writes `nvim-forge.test/v1` JSON
   reports, exits 4 on failures/timeouts/empty reports, and kills child process
   trees on timeout.
+- `verify` runs the generated project's native `scripts/verify.lua` through
+  real `lazy.nvim`/`vim-plug` installations in isolated HOME/XDG/manager roots.
+  It verifies local working tree, committed Git HEAD or an explicit trusted
+  HTTPS remote commit, validates `nvim-forge.verify/v1` reports and required
+  stages, and exits 0 pass, 1 internal/report error, 2 usage error, 3 blocked
+  environment, 4 feature/uninstall/cleanup failure. Manager paths are explicit
+  (flags or `NVIM_FORGE_LAZY_PATH`/`NVIM_FORGE_PLUG_PATH`/`NVIM_FORGE_MORPH_PATH`)
+  and never installed silently; TUI uses pinned `morph.nvim` v0.2.4. See
+  [docs/testing.md](docs/testing.md) and [docs/release.md](docs/release.md).
 - `check` runs static config/Lua syntax/health checks; missing optional tools
   are warnings, missing required tools exit 3.
 - `docs` generates/validates `doc/tags` and `:help` resolution without writing
@@ -147,6 +161,7 @@ nvim-forge doctor [--json]
 nvim-forge bootstrap [--dry-run] [--json]
 nvim-forge dev [--headless] [--keep-env]
 nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
+nvim-forge verify [--manager lazy|vim-plug|all] [--source local|git|remote] [--lazy-path DIR] [--plug-path FILE] [--morph-path DIR] [--repo URL --commit SHA] [--timeout SECONDS] [--json]
 nvim-forge check [--json]
 nvim-forge fmt [--check]
 nvim-forge docs [--check]
@@ -169,7 +184,7 @@ Diagnostics and human error summaries always go to stderr.
 | 1 | General failure (including not-implemented commands) |
 | 2 | Usage or invalid input (including unsafe paths) |
 | 3 | Environment/tool problem (missing or incompatible required tool) |
-| 4 | Generated project test failure |
+| 4 | Generated project test or verification failure (feature, uninstall or cleanup) |
 | 5 | Build or publish failure |
 
 ## Packaging and installation

@@ -1015,3 +1015,109 @@ def test_readme_install_snippets_replay_in_isolated_neovim(
         operation.stdout + operation.stderr,
     )
     assert "REPLAY_OK" in operation.stdout
+
+
+def _run_gate(
+    project: Path,
+    ctx: dict[str, Path],
+    reports: list[Path],
+    expected_commit: str,
+):
+    args = ["--gate"]
+    for report in reports:
+        args += ["--report", str(report)]
+    args += ["--expected-commit", expected_commit, "--json"]
+    return run_native(
+        project,
+        args,
+        nvim=str(ctx["nvim"]),
+        bin_dir=ctx["bin_dir"],
+        home=ctx["home"],
+        tmpdir=ctx["tmpdir"],
+    )
+
+
+def test_release_gate_requires_both_managers_on_candidate_commit(
+    tmp_path: Path, verify_assets: dict[str, Path]
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        "basic",
+        "release-gate.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+        commit=True,
+    )
+    sha = git_head(project, str(ctx["git"]))
+    git_proc = _run(project, ctx, verify_assets, source="git")
+    assert git_proc.returncode == 0, git_proc.stdout + git_proc.stderr
+    git_report = tmp_path / "verify-git.json"
+    git_report.write_text(git_proc.stdout, encoding="utf-8")
+
+    gate = _run_gate(project, ctx, [git_report], sha)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    evidence = parse_single_json(gate.stdout)
+    assert evidence["schema_version"] == "nvim-forge.verify-evidence/v1"
+    assert evidence["status"] == "passed"
+    assert evidence["expected_commit"] == sha
+    assert evidence["problems"] == []
+    assert {item["manager"] for item in evidence["managers"]} == {"lazy", "vim-plug"}
+    assert all(item["commit"] == sha for item in evidence["managers"])
+
+    # Two separate single-manager reports are also accepted together.
+    lazy_proc = _run(project, ctx, verify_assets, source="git", manager="lazy")
+    plug_proc = _run(project, ctx, verify_assets, source="git", manager="vim-plug")
+    assert lazy_proc.returncode == 0 and plug_proc.returncode == 0
+    lazy_report = tmp_path / "lazy.json"
+    plug_report = tmp_path / "vim-plug.json"
+    lazy_report.write_text(lazy_proc.stdout, encoding="utf-8")
+    plug_report.write_text(plug_proc.stdout, encoding="utf-8")
+    combined = _run_gate(project, ctx, [lazy_report, plug_report], sha)
+    assert combined.returncode == 0, combined.stdout + combined.stderr
+    assert parse_single_json(combined.stdout)["status"] == "passed"
+
+    # Missing one manager is not release evidence.
+    missing = _run_gate(project, ctx, [lazy_report], sha)
+    assert missing.returncode == 4, missing.stdout + missing.stderr
+    missing_evidence = parse_single_json(missing.stdout)
+    assert missing_evidence["status"] == "failed"
+    assert any("missing manager result for vim-plug" in p for p in missing_evidence["problems"])
+
+    # Stale report / commit mismatch is not release evidence.
+    stale = _run_gate(project, ctx, [git_report], "b" * 40)
+    assert stale.returncode == 4, stale.stdout + stale.stderr
+    stale_evidence = parse_single_json(stale.stdout)
+    assert stale_evidence["status"] == "failed"
+    assert any("does not match expected candidate commit" in p for p in stale_evidence["problems"])
+
+    # Local-only pass is not release evidence.
+    local_proc = _run(project, ctx, verify_assets, source="local")
+    assert local_proc.returncode == 0
+    local_report = tmp_path / "local.json"
+    local_report.write_text(local_proc.stdout, encoding="utf-8")
+    local_gate = _run_gate(project, ctx, [local_report], sha)
+    assert local_gate.returncode == 4
+    local_evidence = parse_single_json(local_gate.stdout)
+    assert local_evidence["status"] == "failed"
+    assert any("not git" in p for p in local_evidence["problems"])
+
+    # Cleanup failure in a report is never release evidence.
+    tampered = json.loads(git_report.read_text(encoding="utf-8"))
+    tampered["managers"][0]["cleanup"]["status"] = "failed"
+    tampered["cleanup"]["status"] = "failed"
+    tampered_report = tmp_path / "cleanup-failed.json"
+    tampered_report.write_text(json.dumps(tampered), encoding="utf-8")
+    cleanup_gate = _run_gate(project, ctx, [tampered_report], sha)
+    assert cleanup_gate.returncode == 4, cleanup_gate.stdout + cleanup_gate.stderr
+    cleanup_evidence = parse_single_json(cleanup_gate.stdout)
+    assert cleanup_evidence["status"] == "failed"
+    assert any("cleanup status" in p for p in cleanup_evidence["problems"])
+
+    # Corrupted/missing report files are internal/report errors (exit 1).
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    broken_gate = _run_gate(project, ctx, [broken], sha)
+    assert broken_gate.returncode == 1, broken_gate.stdout + broken_gate.stderr
+    missing_file_gate = _run_gate(project, ctx, [tmp_path / "absent.json"], sha)
+    assert missing_file_gate.returncode == 1
