@@ -850,12 +850,13 @@ function M.create_combo(label)
   if not root then
     return nil, "cannot allocate a temporary verification directory"
   end
+  local home = root .. "/home"
   local dirs = {
-    home = root .. "/home",
-    xdg_config_home = root .. "/home/.config",
-    xdg_data_home = root .. "/home/.local/share",
-    xdg_state_home = root .. "/home/.local/state",
-    xdg_cache_home = root .. "/home/.cache",
+    home = home,
+    xdg_config_home = home .. "/.config",
+    xdg_data_home = home .. "/.local/share",
+    xdg_state_home = home .. "/.local/state",
+    xdg_cache_home = home .. "/.cache",
     runtime_dir = root .. "/run",
     tmpdir = root .. "/tmp",
     logs = root .. "/logs",
@@ -896,7 +897,7 @@ function M.create_combo(label)
     gitconfig = gitconfig,
     init_error = root .. "/init-error.txt",
     lazy_lock = root .. "/config/lazy-lock.json",
-    nvim_config = root .. "/home/.config/nvim",
+    nvim_config = home .. "/.config/nvim",
   }
   combo.lazy_root = combo.manager_base .. "/lazy"
   combo.plug_home = combo.manager_base .. "/plugged"
