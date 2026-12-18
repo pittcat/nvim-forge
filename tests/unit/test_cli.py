@@ -111,3 +111,145 @@ def test_error_to_dict_includes_hint_and_details() -> None:
         "details": {"k": "v"},
     }
     assert NotImplementedCommandError("nope").exit_code == 1
+
+
+def test_verify_help_and_invalid_arguments(capsys) -> None:
+    code, out, err = _capture(capsys, ["verify", "--help"])
+    assert code == EXIT_OK
+    assert err == ""
+    for option in (
+        "--manager",
+        "--source",
+        "--lazy-path",
+        "--plug-path",
+        "--morph-path",
+        "--repo",
+        "--commit",
+        "--json",
+    ):
+        assert option in out
+
+    code, out, err = _capture(capsys, ["verify", "--manager", "bogus", "--json"])
+    assert code == EXIT_USAGE
+    payload = json.loads(out)
+    assert payload["schema_version"] == "nvim-forge/v1"
+    assert payload["command"] == "verify"
+    assert payload["status"] == "error"
+    assert payload["data"] is None
+    assert payload["error"]["code"] == "usage_error"
+    assert "unsupported manager" in payload["error"]["message"]
+    assert err.strip() != ""
+
+    code, out, _err = _capture(capsys, ["verify", "--source", "remote", "--json"])
+    assert code == EXIT_USAGE
+    payload = json.loads(out)
+    assert payload["error"]["code"] == "verify_missing_remote_inputs"
+
+    code, out, err = _capture(capsys, ["verify", "--json"])
+    assert code == EXIT_USAGE
+    payload = json.loads(out)
+    assert payload["error"]["code"] == "usage_error"
+    assert "not a Neovim plugin project" in payload["error"]["message"]
+    assert err.strip() != ""
+
+    code, _out, err = _capture(capsys, ["verify"])
+    assert code == EXIT_USAGE
+    assert "not a Neovim plugin project" in err
+
+
+def _fake_verify_result(exit_code: int, status: str):
+    from nvim_forge.result import Result
+
+    result = Result(
+        data={
+            "schema": "nvim-forge.verify/v1",
+            "schema_version": "nvim-forge.verify/v1",
+            "status": status,
+            "state": "passed"
+            if exit_code == EXIT_OK
+            else ("blocked" if exit_code == 3 else "failed"),
+            "managers": [],
+            "report_valid": True,
+        },
+        exit_code=exit_code,
+        message=f"verify: {status}",
+    )
+    if exit_code != EXIT_OK:
+        result.add_diagnostic("error", "verify_failed", f"verify {status}")
+    return result
+
+
+def test_verify_cli_json_and_exit_codes(monkeypatch, capsys, tmp_path) -> None:
+    import nvim_forge.workflows.verify as verify_module
+
+    recorded: list[dict[str, object]] = []
+
+    def fake_run_verify(config, **kwargs):
+        recorded.append(kwargs)
+        return _fake_verify_result(EXIT_OK, "passed")
+
+    monkeypatch.setattr(verify_module, "run_verify", fake_run_verify)
+    lazy_path = tmp_path / "lazy.nvim"
+    plug_path = tmp_path / "plug.vim"
+    code, out, err = _capture(
+        capsys,
+        [
+            "verify",
+            "--manager",
+            "lazy",
+            "--source",
+            "git",
+            "--lazy-path",
+            str(lazy_path),
+            "--plug-path",
+            str(plug_path),
+            "--timeout",
+            "12.5",
+            "--json",
+        ],
+    )
+    assert code == EXIT_OK
+    assert err == ""
+    payload = json.loads(out)
+    assert payload["schema_version"] == "nvim-forge/v1"
+    assert payload["command"] == "verify"
+    assert payload["status"] == "ok"
+    assert payload["data"]["status"] == "passed"
+    assert recorded[0]["manager"] == "lazy"
+    assert recorded[0]["source"] == "git"
+    assert recorded[0]["lazy_path"] == lazy_path
+    assert recorded[0]["plug_path"] == plug_path
+    assert recorded[0]["timeout"] == 12.5
+
+    for exit_code, status in ((4, "failed"), (3, "blocked")):
+        monkeypatch.setattr(
+            verify_module,
+            "run_verify",
+            lambda config, _code=exit_code, _status=status, **kwargs: _fake_verify_result(
+                _code, _status
+            ),
+        )
+        code, out, err = _capture(capsys, ["verify", "--json"])
+        assert code == exit_code
+        payload = json.loads(out)
+        assert payload["command"] == "verify"
+        assert payload["status"] == "error"
+        assert payload["data"]["status"] == status
+        assert payload["error"] is None
+        assert payload["message"] == f"verify: {status}"
+        assert payload["diagnostics"][0]["code"] == "verify_failed"
+        assert err == ""
+
+
+def test_verify_cli_human_output(monkeypatch, capsys) -> None:
+    import nvim_forge.workflows.verify as verify_module
+
+    monkeypatch.setattr(
+        verify_module,
+        "run_verify",
+        lambda config, **kwargs: _fake_verify_result(EXIT_OK, "passed"),
+    )
+    code, out, err = _capture(capsys, ["verify"])
+    assert code == EXIT_OK
+    assert "verify: passed" in out
+    assert err == ""

@@ -283,3 +283,79 @@ def test_native_script_reports_missing_managers_library_without_feature(
     assert lazy["cleanup"]["status"] == "passed"
     assert verify_temp_roots(tmpdir) == []
     assert json.loads(proc.stdout)["status"] == "failed"
+
+
+def test_forge_verify_matches_native_stages(tmp_path: Path, verify_assets: dict[str, Path]) -> None:
+    from nvim_forge.config import AppConfig, ToolPaths
+    from nvim_forge.workflows.verify import run_verify
+
+    nvim = resolve_real_nvim()
+    git = require_tool("git")
+    project = generate_project(tmp_path / "projects", "basic", "parity.nvim", nvim=nvim, git=git)
+    user_home = make_user_home(tmp_path)
+    bin_dir = make_consumer_bin(tmp_path, nvim, git)
+    tmpdir = tmp_path / "verify-tmp"
+    native = run_native(
+        project,
+        [
+            "--manager",
+            "all",
+            "--source",
+            "local",
+            "--lazy-path",
+            str(verify_assets["lazy_path"]),
+            "--plug-path",
+            str(verify_assets["plug_path"]),
+            "--json",
+        ],
+        nvim=nvim,
+        bin_dir=bin_dir,
+        home=user_home,
+        tmpdir=tmpdir,
+    )
+    assert native.returncode == 0, native.stdout + native.stderr
+    native_report = parse_single_json(native.stdout)
+
+    config = AppConfig(
+        cwd=project,
+        env={
+            "PATH": str(bin_dir),
+            "HOME": str(user_home),
+            "TMPDIR": str(tmpdir),
+            "LANG": "C.UTF-8",
+            "TERM": "dumb",
+            "NO_COLOR": "1",
+        },
+        tools=ToolPaths(nvim=nvim, git=git, lx=None, nvim_mcp=None),
+    )
+    result = run_verify(
+        config,
+        manager="all",
+        source="local",
+        lazy_path=verify_assets["lazy_path"],
+        plug_path=verify_assets["plug_path"],
+    )
+    assert result.ok, result.message
+    assert result.data is not None
+    assert result.data["report_valid"] is True
+    assert result.data["schema_version"] == native_report["schema_version"]
+    assert result.data["template"] == native_report["template"]
+    assert result.data["namespace"] == native_report["namespace"]
+    assert result.data["source"] == native_report["source"]
+    assert result.data["status"] == native_report["status"]
+    native_managers = {item["manager"]: item for item in native_report["managers"]}
+    cli_managers = {item["manager"]: item for item in result.data["managers"]}
+    assert set(cli_managers) == set(native_managers)
+    for name, cli_manager in cli_managers.items():
+        native_manager = native_managers[name]
+        assert cli_manager["status"] == native_manager["status"]
+        assert cli_manager["commit"] == native_manager["commit"]
+        assert cli_manager["cleanup"]["status"] == native_manager["cleanup"]["status"]
+        cli_stages = {item["name"]: item for item in cli_manager["stages"]}
+        native_stages = {item["name"]: item for item in native_manager["stages"]}
+        assert list(cli_stages) == list(native_stages)
+        for stage_name, cli_stage in cli_stages.items():
+            native_stage = native_stages[stage_name]
+            assert cli_stage["status"] == native_stage["status"], (name, stage_name)
+            assert cli_stage["reason"] == native_stage["reason"], (name, stage_name)
+    assert verify_temp_roots(tmpdir) == []

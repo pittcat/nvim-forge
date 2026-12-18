@@ -257,6 +257,30 @@ class NeovimAdapter(Adapter):
             issues=tuple(issues),
         )
 
+    def run_lua_script(
+        self,
+        script: str | Path,
+        args: Sequence[str],
+        *,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = 60.0,
+    ) -> CommandResult:
+        """Run a Lua entry point via ``nvim -l`` with explicit argv/cwd/env."""
+        if not self.executable:
+            return CommandResult(
+                argv=("nvim", "-l", str(script), *(str(item) for item in args)),
+                returncode=127,
+                stderr="nvim executable not resolved",
+                failure_kind="missing_executable",
+            )
+        return self.runner.run(
+            [self.executable, "-l", str(script), *(str(item) for item in args)],
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+        )
+
     def check_lua_syntax(
         self,
         paths: Sequence[str | Path],

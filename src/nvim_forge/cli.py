@@ -24,7 +24,7 @@ from nvim_forge.result import Result
 
 EXIT_CODES_HELP = (
     "Exit codes: 0 success; 1 general or not-implemented failure; "
-    "2 usage error; 3 environment/tool error; 4 test failure; 5 build/publish failure."
+    "2 usage error; 3 environment/tool error; 4 test/verification failure; 5 build/publish failure."
 )
 
 app = typer.Typer(
@@ -291,6 +291,62 @@ def test_command(
         )
 
     _run("test", as_json, action)
+
+
+@app.command("verify")
+def verify_command(
+    manager: Annotated[
+        str,
+        typer.Option("--manager", help="Plugin manager to verify: lazy, vim-plug or all."),
+    ] = "all",
+    source: Annotated[
+        str,
+        typer.Option("--source", help="Installation source: local, git or remote."),
+    ] = "local",
+    lazy_path: Annotated[
+        Path | None,
+        typer.Option("--lazy-path", help="lazy.nvim checkout containing lua/lazy/init.lua."),
+    ] = None,
+    plug_path: Annotated[
+        Path | None,
+        typer.Option("--plug-path", help="Path to vim-plug's plug.vim file."),
+    ] = None,
+    morph_path: Annotated[
+        Path | None,
+        typer.Option("--morph-path", help="Local morph.nvim v0.2.4 copy for tui verification."),
+    ] = None,
+    repo: Annotated[
+        str | None,
+        typer.Option("--repo", help="Trusted HTTPS repository URL (required for --source remote)."),
+    ] = None,
+    commit: Annotated[
+        str | None,
+        typer.Option("--commit", help="Full 40-hex commit (required for --source remote)."),
+    ] = None,
+    timeout: Annotated[
+        float | None,
+        typer.Option("--timeout", help="Per-process timeout in seconds (default 180)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Verify plugin-manager installation, first use and uninstall via scripts/verify.lua."""
+
+    from nvim_forge.workflows.verify import run_verify
+
+    def action() -> Result[Any]:
+        return run_verify(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            manager=manager,
+            source=source,
+            lazy_path=lazy_path,
+            plug_path=plug_path,
+            morph_path=morph_path,
+            repo=repo,
+            commit=commit,
+            timeout=timeout,
+        )
+
+    _run("verify", as_json, action)
 
 
 @app.command("check")
