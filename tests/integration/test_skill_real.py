@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from nvim_forge.adapters import LuxAdapter, minimal_env
+from nvim_forge.scaffolding.naming import normalize_names
 from nvim_forge.skill_bundle import MANIFEST_NAME, REQUIRED_REFERENCES, SKILL_NAME
 
 pytestmark = pytest.mark.real_tools
@@ -149,6 +150,23 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
     compact_testing = " ".join(installed_testing.split())
     assert "cquit 1" in compact_testing
     assert "own process group" in compact_testing
+    assert ".agents/rules/interactive-testing.md" in compact_testing
+    assert "tests/scenarios/panel.md" in compact_testing
+    assert "tests/scenarios/stream.md" in compact_testing
+    assert "agent-tty skills get agent-tty" in compact_testing
+    assert "agent-tty doctor --json" in compact_testing
+    assert "result.ok" in compact_testing
+    assert "Chromium" in compact_testing
+    assert "AGENT_TTY_HOME" in compact_testing
+    assert "unverified" in compact_testing
+    assert "never added to `lux.toml`" in compact_testing
+    installed_layout = (skill_dir / "references" / "project-layout.md").read_text(encoding="utf-8")
+    assert "interactive-testing.md" in installed_layout
+    assert "tests/scenarios/*.md" in installed_layout
+    assert ".agents/rules/interactive-testing.md" in installed_skill_md
+    assert "tests/scenarios/panel.md" in installed_skill_md
+    assert "agent-tty skills get agent-tty" in installed_skill_md
+    assert "never auto-install" in installed_skill_md
 
     unchanged = _run_cli(["skill", "install", "--target-dir", str(target), "--json"], cwd=tmp_path)
     assert unchanged.returncode == 0, unchanged.stderr
@@ -221,6 +239,30 @@ def test_real_skill_guided_demo_templates_new_doctor_test_and_init_preview(
     assert (project / ".mcp.json").is_file()
     assert (project / ".agents" / "skills").is_dir()
     assert not list(project.rglob(f"{SKILL_NAME}/SKILL.md"))
+    assert (project / ".agents" / "rules" / "interactive-testing.md").is_file()
+    assert ".agents/rules/interactive-testing.md" in (project / "AGENTS.md").read_text(
+        encoding="utf-8"
+    )
+    for template_id, scenario_name in (("tui", "panel.md"), ("agent", "stream.md")):
+        guide_name = f"guide-{template_id}.nvim"
+        guided = _run_cli(
+            ["new", guide_name, "--template", template_id, "--no-mcp", "--json"],
+            cwd=tmp_path,
+            env_extra=env,
+        )
+        assert guided.returncode == 0, guided.stderr
+        guided_project = tmp_path / guide_name
+        names = normalize_names(guide_name)
+        scenario_file = guided_project / "tests" / "scenarios" / scenario_name
+        assert scenario_file.is_file()
+        scenario_text = scenario_file.read_text(encoding="utf-8")
+        assert names.command_name in scenario_text
+        assert names.namespace in scenario_text
+        assert f"tests/scenarios/{scenario_name}" in (guided_project / "AGENTS.md").read_text(
+            encoding="utf-8"
+        )
+        assert "agent-tty" not in (guided_project / "lux.toml").read_text(encoding="utf-8")
+        assert not (guided_project / ".mcp.json").exists()
 
     doctor = _run_cli(["doctor", "--json"], cwd=project, env_extra=env)
     assert doctor.returncode == 0, doctor.stderr

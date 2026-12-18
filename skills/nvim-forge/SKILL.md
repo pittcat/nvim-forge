@@ -25,6 +25,7 @@ included in generated projects, and `nvim-forge new` / `init` never install it.
 | Test suites, failure gates, machine-readable reports | `references/testing.md` |
 | Project MCP configs, project skills, sandbox debugging and client trust | `references/mcp-integration.md` |
 | Local build, artifacts and publish dry-run | `references/release.md` |
+| Interactive testing (keys/focus/render/streaming) | Enter through the generated project's `AGENTS.md` / `.agents/rules/interactive-testing.md` (plus `tests/scenarios/panel.md` or `tests/scenarios/stream.md` when present); this global skill only points there |
 
 ## Common workflow
 
@@ -73,7 +74,11 @@ skill or a project's rules.
 Always preview first; `init` never overwrites existing files and has no
 `--force`. Existing differing implementation/config files are preserved;
 differing engineering files, unparseable configs or conflicting MCP server /
-skill entries stop with a conflict list and no writes.
+skill entries stop with a conflict list and no writes. Older projects can
+conflict on `AGENTS.md`, `CLAUDE.md`, `.agents/rules/*.md` or
+`tests/scenarios/*.md`: always preview first, generate a temporary fresh
+project with the current Forge version and merge the differences manually.
+Never overwrite without review or claim an automatic upgrade path.
 
 ```bash
 nvim-forge init --path ./existing.nvim --dry-run --json
@@ -107,6 +112,15 @@ project-installed upstream **`nvim-plugin-dev`** skill (and `nvim-debug` for
 read-only diagnosis of an authorized working instance, `nvim-performance` for
 timing). Do not copy those upstream skills into this project or this skill.
 See `references/mcp-integration.md` for exact sandbox flow and trust rules.
+
+For interactive defects (keys, focus, modes, rendering, streaming UI), follow
+the project's `.agents/rules/interactive-testing.md`; `tui` and `agent`
+projects ship repeatable terminal scenarios under `tests/scenarios/`.
+`agent-tty` and MCP are optional development aids: never add them to
+`lux.toml`, runtime dependencies or the Forge CLI, and never auto-install
+them. Read `agent-tty skills get agent-tty`, use an isolated terminal home
+and check `agent-tty doctor --json` including exit code, `result.ok` and
+individual capabilities before reporting TTY evidence.
 
 MCP is optional: `--no-mcp` projects and clients without MCP authorization
 still complete diagnosis, tests, checks, build and local release with native

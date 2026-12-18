@@ -16,10 +16,10 @@ explicit `--template`.
 
 - `src/nvim_forge/templates/_shared/files/`: `.gitignore`, `.luarc.json`,
   `stylua.toml`, `selene.toml`, `tests/minimal_init.lua`, `scripts/test.lua`,
-  `scripts/dev.lua`, `scripts/verify.lua`, `scripts/verify/managers.lua` —
-  referenced by every manifest via `shared/files/...`
-  (`scaffolding/manifest.py` resolves shared sources; `scaffolding/render.py`
-  loads all template sources from packaged resources).
+  `scripts/dev.lua`, `scripts/verify.lua`, `scripts/verify/managers.lua`,
+  `rule_interactive_testing.md.j2` — referenced by every manifest via
+  `shared/files/...` (`scaffolding/manifest.py` resolves shared sources;
+  `scaffolding/render.py` loads all template sources from packaged resources).
 - Shared Python layers reused by all templates: manifest loading/validation,
   Jinja2 `StrictUndefined` rendering with path/residue checks, LuaJIT syntax
   validation via Neovim, atomic `new`, transactional `init`, MCP config
@@ -107,6 +107,41 @@ Feature flags exposed via `templates --json` (`features` field):
   idempotent `close()`.
 - No TCP/UDP listeners or network ports; this is **not** an MCP
   implementation despite using JSON-RPC 2.0; no MCP claims.
+
+## Interactive testing guidance
+
+Every template generates `.agents/rules/interactive-testing.md` and lists it
+in `templates --json` `rules`; both `AGENTS.md` and `CLAUDE.md` reference it,
+and `rule_testing.md`/`rule_debugging.md` link to the shared workflow. The rule
+covers choosing between mini.test, trusted nvim-mcp checks and real terminal
+verification; reproducing before fixing with recorded steps and terminal size;
+sending real keys instead of Lua callbacks; bounded waits and hit-enter prompt
+handling; isolated `scripts/dev.lua` sessions and cleanup on success, failure,
+timeout and cancellation; and separate native/TTY/MCP/cleanup reporting.
+
+| Template | Interactive trigger | Scenario |
+|---|---|---|
+| `basic` | Command output, notifications, key handling, floating windows, screen layout | none |
+| `library` | Neovim consumer-side UI/input or rendering only (pure Lua stays native) | none |
+| `tui` | Panel keys, focus, resize, rendering and close/reopen | `tests/scenarios/panel.md` |
+| `agent` | Streaming UI state, rendering and cancel key | `tests/scenarios/stream.md` |
+| `rpc` | User-visible command, status message, window or screen output | none |
+
+`agent-tty` is optional: generated projects never add it to `lux.toml`,
+runtime dependencies or Forge CLI commands, and never install it
+automatically. The guidance requires reading `agent-tty skills get agent-tty`,
+using an isolated `AGENT_TTY_HOME`, checking `agent-tty doctor --json`
+(including exit code, top-level `ok`, `result.ok` and individual capabilities;
+top-level `ok` can stay true while `result.ok` is false or a screenshot
+capability is degraded, for example missing Chromium) and reporting missing
+tools or capabilities as unverified. Failed waits are recognized from
+non-zero exit codes or `result.timedOut: true` / `result.matched: false`, not
+only from envelope `ok`. `tests/scenarios/*.md` are human/agent scenarios
+outside `scripts/test.lua` discovery, so native tests still run without
+`agent-tty`. Older projects with differing entries, rules or same-named
+scenario files report `init` conflicts: preview with `--dry-run`, compare
+against a temporary new project and merge manually; there is no automatic
+overwrite or automatic upgrade.
 
 ## Dependency matrix
 

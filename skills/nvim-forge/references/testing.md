@@ -1,5 +1,40 @@
 # Testing rules and reports
 
+## Generated interactive testing guidance
+
+All five templates generate `.agents/rules/interactive-testing.md` and link it
+from `AGENTS.md`, `CLAUDE.md`, `.agents/rules/testing.md` and
+`.agents/rules/debugging.md`. The rule covers choosing between mini.test,
+trusted nvim-mcp checks and a real terminal, reproducing before fixing,
+sending real keys, bounded waits with hit-enter prompt handling, isolated
+cleanup and separate result reporting. `tui` projects also generate
+`tests/scenarios/panel.md`; `agent` projects generate
+`tests/scenarios/stream.md`. Other templates have no scenario file.
+
+- `agent-tty` is optional and is never added to `lux.toml` or plugin runtime
+  dependencies. Native `scripts/test.lua` suites and smoke checks remain
+  mandatory and must work without it.
+- Start a TTY check with `agent-tty skills get agent-tty`, an isolated
+  `AGENT_TTY_HOME`, and `agent-tty doctor --json`; record the exit code,
+  top-level envelope `ok`, `result.ok` and each capability. Top-level `ok` can
+  stay true while `result.ok` is false or a capability is degraded (for example
+  a missing Chromium screenshot backend); continue with text snapshot/wait
+  checks and mark image checks unverified instead of silently installing
+  tools. Treat non-zero wait exit codes or `result.timedOut: true` /
+  `result.matched: false` as wait failures even when `ok` is true.
+- Use the project dev instance from the project root (`nvim -l scripts/dev.lua`)
+  and synthetic data only; never operate a user's working Neovim instance.
+  Read the current snapshot before input, send `Enter` only for a visible
+  hit-enter prompt, and bound every wait with a timeout rather than fixed
+  sleeps, command echo or Lua callbacks. Clean up sessions on success,
+  failure, timeout and cancellation, verify `agent-tty list --json` and
+  residual processes/directories, and never commit raw sessions or credentials.
+- Report native tests, TTY checks, MCP checks and cleanup separately; a pass
+  needs observed evidence, missing tools/capabilities are unverified, and one
+  passing row never offsets a failing row.
+- Screenshot baselines are never updated automatically; keep explicit
+  `NVIM_FORGE_UPDATE_SCREENSHOTS=1` updates and the project's screenshot rules.
+
 - Framework: `mini.test` from pinned `mini-nvim` v0.18.0 (Lux test dependency).
 - Layers: `tests/unit/test_*.lua` (pure logic), `tests/integration/test_*.lua`
   (child Neovim commands/state/health/transports), `tests/ui/test_*.lua`

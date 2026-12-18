@@ -29,6 +29,7 @@ from nvim_forge.errors import (
 )
 from nvim_forge.scaffolding.manifest import load_template
 from nvim_forge.scaffolding.mcp import expected_skill_hashes
+from nvim_forge.scaffolding.naming import normalize_names
 from nvim_forge.workflows.scaffold import run_init, run_new
 
 pytestmark = pytest.mark.real_tools
@@ -362,6 +363,57 @@ def test_missing_nvim_mcp_precheck_blocks_default_new(
     assert not (tmp_path / "needsmcp.nvim" / ".mcp.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("template_id", "scenario"),
+    [
+        ("basic", None),
+        ("library", None),
+        ("tui", "tests/scenarios/panel.md"),
+        ("agent", "tests/scenarios/stream.md"),
+        ("rpc", None),
+    ],
+)
+def test_generated_interactive_guidance_needs_no_agent_tty(
+    tmp_path: Path,
+    tool_paths: dict[str, str],
+    template_id: str,
+    scenario: str | None,
+) -> None:
+    empty_bin = tmp_path / f"no-agent-tty-{template_id}"
+    empty_bin.mkdir()
+    config = _config(tmp_path, tool_paths, path_env=str(empty_bin), with_mcp=False)
+    name = f"guide-{template_id}.nvim"
+    result = run_new(config, name=name, template=template_id, path=tmp_path, no_mcp=True)
+    assert result.ok, result.message
+    project = tmp_path / name
+    names = normalize_names(name)
+    agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+    assert ".agents/rules/interactive-testing.md" in agents
+    rule = (project / ".agents" / "rules" / "interactive-testing.md").read_text(encoding="utf-8")
+    assert "agent-tty skills get agent-tty" in rule
+    assert "agent-tty doctor --json" in rule
+    assert "unverified" in rule
+    assert "separate" in rule
+    assert "agent-tty" not in (project / "lux.toml").read_text(encoding="utf-8")
+    assert not (project / ".mcp.json").exists()
+    if scenario is None:
+        assert not (project / "tests" / "scenarios").exists()
+        assert "tests/scenarios/" not in agents
+    else:
+        scenario_file = project / scenario
+        assert scenario_file.is_file()
+        scenario_text = scenario_file.read_text(encoding="utf-8")
+        assert names.command_name in scenario_text
+        assert names.namespace in scenario_text
+        assert scenario in agents
+    if template_id != "tui":
+        smoke = _run_smoke(
+            tool_paths["nvim"], project, tmp_path, tmp_path / f"guide-smoke-{template_id}"
+        )
+        assert smoke.ok, smoke.stderr
+        assert "smoke: ok" in smoke.stdout
+
+
 def test_init_existing_project_preserves_business_and_merges_configs(
     tmp_path: Path, tool_paths: dict[str, str]
 ) -> None:
@@ -481,6 +533,34 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
         for c in conflicts4
     )
     assert _snapshot(skill_conflict) == before_skill
+
+    scenario_project = tmp_path / "scenario_conflict.nvim"
+    created_scenario = run_new(
+        config,
+        name="scenario_conflict.nvim",
+        template="tui",
+        path=tmp_path,
+        no_mcp=True,
+    )
+    assert created_scenario.ok, created_scenario.message
+    scenario_file = scenario_project / "tests" / "scenarios" / "panel.md"
+    rule_file = scenario_project / ".agents" / "rules" / "interactive-testing.md"
+    scenario_file.write_text("# custom scenario\n", encoding="utf-8")
+    rule_file.write_text("# custom interactive rule\n", encoding="utf-8")
+    before_scenario = _snapshot(scenario_project)
+    with pytest.raises(ScaffoldConflictError) as excinfo5:
+        run_init(config, path=scenario_project)
+    conflicts5 = excinfo5.value.details["conflicts"]
+    assert any(
+        c["path"] == "tests/scenarios/panel.md" and c["kind"] == "file_conflict" for c in conflicts5
+    )
+    assert any(
+        c["path"] == ".agents/rules/interactive-testing.md" and c["kind"] == "file_conflict"
+        for c in conflicts5
+    )
+    assert scenario_file.read_text(encoding="utf-8") == "# custom scenario\n"
+    assert rule_file.read_text(encoding="utf-8") == "# custom interactive rule\n"
+    assert _snapshot(scenario_project) == before_scenario
 
 
 def test_init_rolls_back_when_second_skill_dir_install_fails(
