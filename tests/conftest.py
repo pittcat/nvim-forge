@@ -133,6 +133,13 @@ def lux_git_mirrors(_lux_git_mirrors_session: object) -> object:
     return _lux_git_mirrors_session
 
 
+@pytest.fixture(scope="session")
+def verify_assets() -> dict[str, Path]:
+    from tests.support.verify_assets import ensure_verify_assets
+
+    return ensure_verify_assets()
+
+
 @pytest.fixture(autouse=True)
 def _enable_lux_mirror_for_real_tools(
     request: pytest.FixtureRequest,

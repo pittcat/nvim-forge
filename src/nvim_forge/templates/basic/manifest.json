@@ -164,6 +164,21 @@
       "source": "shared/files/scripts_test.lua.j2",
       "output": "scripts/test.lua",
       "role": "engineering"
+    },
+    {
+      "source": "shared/files/scripts_verify.lua.j2",
+      "output": "scripts/verify.lua",
+      "role": "engineering"
+    },
+    {
+      "source": "shared/files/scripts_verify_managers.lua.j2",
+      "output": "scripts/verify/managers.lua",
+      "role": "engineering"
+    },
+    {
+      "source": "files/scripts_verify_feature.lua.j2",
+      "output": "scripts/verify/feature.lua",
+      "role": "engineering"
     }
   ],
   "mcp_files": [

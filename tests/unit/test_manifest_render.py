@@ -72,6 +72,9 @@ def test_render_basic_project_variables_and_no_residue() -> None:
     assert "lua/my_plugin/init.lua" in by_path
     assert "plugin/my_plugin.lua" in by_path
     assert "doc/my_plugin.txt" in by_path
+    assert "scripts/verify.lua" in by_path
+    assert "scripts/verify/managers.lua" in by_path
+    assert "scripts/verify/feature.lua" in by_path
     assert by_path["AGENTS.md"] == by_path["CLAUDE.md"]
     for path, content in by_path.items():
         assert content.endswith("\n"), path
@@ -83,6 +86,20 @@ def test_render_basic_project_variables_and_no_residue() -> None:
     assert "my-plugin" in by_path["lux.toml"]
     assert "MyPluginStatus" in by_path["README.md"]
     assert len(by_path["tests/smoke.lua"]) > 500
+    verify = by_path["scripts/verify.lua"]
+    assert "nvim-forge.verify/v1" in by_path["scripts/verify/managers.lua"]
+    assert 'template = "basic"' in verify
+    assert 'namespace = "my_plugin"' in verify
+    assert 'command_name = "MyPluginStatus"' in verify
+    assert 'project_name = "My-Plugin.nvim"' in verify
+    assert 'kind = "plugin"' in verify
+    assert 'prefix = "verify-prefix"' in verify
+    assert "nvim -l scripts/verify.lua" in verify
+    feature = by_path["scripts/verify/feature.lua"]
+    assert 'local namespace = "my_plugin"' in feature
+    assert 'local command_name = "MyPluginStatus"' in feature
+    assert 'name = "first_use"' in feature
+    assert 'name = "health"' in feature
     manifest_dict = rendered.to_manifest_dict()
     assert manifest_dict["namespace"] == "my_plugin"
     assert manifest_dict["command_name"] == "MyPluginStatus"
