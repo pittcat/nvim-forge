@@ -26,5 +26,8 @@ scaffolds Neovim plugin projects whose Lua dependencies are managed by Lux
 - Never overwrite existing files/projects; reject path traversal and symlink escapes.
 - Every test result reported must come from a real command execution.
 - Reports are written in Chinese; source, CLI commands and commit messages in English.
+- Never create, switch, merge, rebase, or delete Git branches (or perform similar
+  branch operations) without explicit permission from the user; ask first and
+  otherwise work on the current branch.
 - Run quality gates before each commit:
   `uv run ruff check . && uv run ruff format --check . && uv run ty check src tests && uv run pytest`.
