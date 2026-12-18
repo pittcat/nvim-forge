@@ -184,3 +184,77 @@ def test_generated_docs_cover_help_tags_root_rockspec_and_delivery_eligibility(
     else:
         assert "LuaRocks-capable" in readme
         assert "executes a real local rockspec install check" in readme
+
+
+@pytest.mark.parametrize("template_id", TEMPLATE_IDS)
+def test_templates_package_verify_scripts_and_manager_guides(template_id: str) -> None:
+    manifest = load_template(template_id)
+    outputs = {item.output for item in manifest.files}
+    assert {
+        "scripts/verify.lua",
+        "scripts/verify/managers.lua",
+        "scripts/verify/feature.lua",
+    } <= outputs
+
+    names = normalize_names(f"guide-{template_id}.nvim")
+    rendered = render_project(manifest, names)
+    files = {item.path: item.content for item in rendered.files}
+    readme = files["README.md"]
+    doc = files[f"doc/{names.namespace}.txt"]
+    feature = files["scripts/verify/feature.lua"]
+    verify = files["scripts/verify.lua"]
+
+    for marker in ("lazy-remote", "lazy-local", "vim-plug-remote", "vim-plug-local"):
+        assert f"<!-- install-config:{marker} -->" in readme
+    assert "replace `OWNER`" in readme
+    assert "lazy.nvim" in readme and "vim-plug" in readme
+    for needle in (
+        "--lazy-path",
+        "--plug-path",
+        "--source local",
+        "--source git",
+        "--source remote",
+        "--repo",
+        "--commit",
+        "--gate",
+        "--expected-commit",
+        "Safe uninstall",
+        "Release checklist",
+        "scripts/verify/feature.lua",
+        "passed",
+        "failed",
+        "blocked",
+        "skipped",
+        "Exit codes",
+        "manager_version",
+    ):
+        assert needle in readme, (template_id, needle)
+    assert "Installation with lazy.nvim and vim-plug" in readme
+    if template_id == "tui":
+        assert "v0.2.4" in readme and "morph.nvim" in readme
+        assert "--morph-path" in readme
+    else:
+        assert (
+            "--morph-path"
+            not in readme.split("## Release checklist", 1)[0].split("## Author verification", 1)[-1]
+            or template_id != "tui"
+        )
+    assert f"{names.namespace}-install" in doc
+    assert "scripts/verify.lua --manager all --source local" in doc
+    assert "scripts/verify.lua --manager all --source git" in doc
+    assert "--source remote" in doc
+    assert "nvim-forge.verify/v1" in files["scripts/verify/managers.lua"]
+    assert f'template = "{template_id}"' in verify
+    assert f'namespace = "{names.namespace}"' in verify
+    if template_id == "library":
+        assert 'name = "feature"' in feature
+        assert 'name = "health"' not in feature
+        assert 'kind = "library"' in verify
+        assert "lazy = false" in readme
+    else:
+        assert 'name = "first_use"' in feature
+        assert 'name = "config"' in feature
+        assert 'name = "feature"' in feature
+        assert 'name = "health"' in feature
+        assert 'cmd = "' in readme
+        assert 'main = "' in readme

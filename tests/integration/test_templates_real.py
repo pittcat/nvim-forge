@@ -144,6 +144,19 @@ def _verify_contract(
     else:
         assert not plugin_file.exists()
     assert "mini.test" in (project / "scripts" / "test.lua").read_text(encoding="utf-8")
+    verify_entry = (project / "scripts" / "verify.lua").read_text(encoding="utf-8")
+    assert f'template = "{template_id}"' in verify_entry
+    assert f'namespace = "{names.namespace}"' in verify_entry
+    assert (project / "scripts" / "verify" / "managers.lua").is_file()
+    assert (project / "scripts" / "verify" / "feature.lua").is_file()
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    for marker in ("lazy-remote", "lazy-local", "vim-plug-remote", "vim-plug-local"):
+        assert f"<!-- install-config:{marker} -->" in readme
+    assert "scripts/verify/feature.lua" in readme
+    assert "Release checklist (no nvim-forge required)" in readme
+    doc_text = doc_file.read_text(encoding="utf-8")
+    assert f"{names.namespace}-install" in doc_text
+    assert "scripts/verify.lua --manager all --source local" in doc_text
 
     if mcp_enabled:
         claude_cfg = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
@@ -892,3 +905,50 @@ def test_baseline_snapshot_raw_stages_use_isolated_subprocess_envs(
     for rel, digest in tree_before.items():
         assert after.get(rel) == digest, rel
     assert hashlib.sha256((project / "lux.lock").read_bytes()).hexdigest() == lock_digest
+
+
+def test_init_restores_missing_verify_scripts_and_never_overwrites_readme(
+    tmp_path: Path,
+) -> None:
+    nvim = _require("nvim")
+    git = _require("git")
+    env = minimal_env(dict(os.environ))
+    config = AppConfig(
+        cwd=tmp_path,
+        env=env,
+        tools=ToolPaths(nvim=nvim, lx=None, git=git, nvim_mcp=None),
+    )
+    created = run_new(
+        config,
+        name="legacy-verify.nvim",
+        template="basic",
+        path=tmp_path,
+        no_mcp=True,
+    )
+    assert created.ok, created.message
+    project = tmp_path / "legacy-verify.nvim"
+    (project / "scripts" / "verify.lua").unlink()
+    (project / "scripts" / "verify" / "feature.lua").unlink()
+    readme_before = (project / "README.md").read_bytes()
+
+    restored = run_init(config, path=project, no_mcp=True)
+    assert restored.ok, restored.message
+    assert restored.data is not None
+    statuses = {item["path"]: item["status"] for item in restored.data["files"]}
+    assert statuses["scripts/verify.lua"] == "create"
+    assert statuses["scripts/verify/feature.lua"] == "create"
+    assert (project / "scripts" / "verify.lua").is_file()
+    assert (project / "scripts" / "verify" / "feature.lua").is_file()
+    assert (project / "README.md").read_bytes() == readme_before
+
+    # A modified README is a conflict: init reports the path and writes nothing.
+    (project / "README.md").write_text("# custom local readme\n", encoding="utf-8")
+    (project / "scripts" / "verify" / "managers.lua").unlink()
+    from nvim_forge.errors import ScaffoldConflictError
+
+    with pytest.raises(ScaffoldConflictError) as excinfo:
+        run_init(config, path=project, no_mcp=True)
+    conflicts = excinfo.value.details.get("conflicts", [])
+    assert any(item["path"] == "README.md" for item in conflicts)
+    assert not (project / "scripts" / "verify" / "managers.lua").exists()
+    assert (project / "README.md").read_text(encoding="utf-8") == "# custom local readme\n"

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -553,3 +556,462 @@ def test_consecutive_verification_runs_are_independent(
     for name in ("lazy", "vim-plug"):
         assert first_managers[name]["manager_version"] == second_managers[name]["manager_version"]
         assert list(stage_map(first_managers[name])) == list(stage_map(second_managers[name]))
+
+
+@pytest.mark.parametrize("template", ["basic", "tui", "agent", "rpc", "library"])
+def test_verify_matrix_local_and_git_both_managers(
+    tmp_path: Path, verify_assets: dict[str, Path], template: str
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        template,
+        f"{template}-matrix.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+        commit=True,
+    )
+    sha = git_head(project, str(ctx["git"]))
+    before = tree_hashes(project)
+    morph_args = ["--morph-path", str(verify_assets["morph_path"])] if template == "tui" else []
+    expected_stages = (
+        ["prepare", "install", "startup", "feature", "uninstall", "post_uninstall", "cleanup"]
+        if template == "library"
+        else [
+            "prepare",
+            "install",
+            "startup",
+            "first_use",
+            "config",
+            "feature",
+            "health",
+            "uninstall",
+            "post_uninstall",
+            "cleanup",
+        ]
+    )
+    for source in ("local", "git"):
+        proc = _run(
+            project,
+            ctx,
+            verify_assets,
+            source=source,
+            extra_args=morph_args,
+        )
+        assert proc.returncode == 0, (template, source, proc.stdout + proc.stderr)
+        report = parse_single_json(proc.stdout)
+        assert report["status"] == "passed", (template, source)
+        assert report["template"] == template
+        for name, manager in manager_map(report).items():
+            assert manager["status"] == "passed", (template, source, name)
+            stages = stage_map(manager)
+            assert set(stages) == set(expected_stages), (template, source, name)
+            for stage in stages.values():
+                assert stage["status"] == "passed", (template, source, name, stage)
+            feature_details = stages["feature"]["details"]
+            if template == "basic":
+                assert "prefix: verify-prefix" in feature_details["notification"]
+            elif template == "tui":
+                assert feature_details["closed"] is True
+                assert feature_details["window_cleaned"] is True
+                assert feature_details["buffer_cleaned"] is True
+            elif template == "agent":
+                assert feature_details["terminal_state"] == "completed"
+                assert feature_details["response"] == "Verify stream"
+            elif template == "rpc":
+                assert feature_details["response"] == {"value": 42, "text": "verify"}
+                assert feature_details["subprocess_exited"] is True
+            elif template == "library":
+                assert feature_details["clamp"] == {"upper": 5, "lower": 0, "inside": 2}
+                assert feature_details["no_plugin_command"] is True
+            if source == "git":
+                assert manager["commit"] == sha
+            else:
+                assert manager["commit"] is None
+            assert manager["cleanup"]["status"] == "passed"
+        assert report["cleanup"]["status"] == "passed"
+        assert report["cleanup"]["temp_root_removed"] is True
+        assert verify_temp_roots(ctx["tmpdir"]) == []
+    assert tree_hashes(project) == before
+
+
+def test_tui_missing_pinned_morph_fails_without_fallback(
+    tmp_path: Path, verify_assets: dict[str, Path]
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        "tui",
+        "tui-no-morph.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+    )
+    proc = _run(
+        project,
+        ctx,
+        verify_assets,
+        source="local",
+        extra_env=_dead_proxy_env(),
+    )
+    assert proc.returncode == 4, proc.stdout + proc.stderr
+    report = parse_single_json(proc.stdout)
+    assert report["status"] == "failed"
+    for name, manager in manager_map(report).items():
+        stages = stage_map(manager)
+        assert manager["status"] == "failed", name
+        assert stages["install"]["status"] == "failed"
+        assert "morph" in str(stages["install"]["reason"]).lower()
+        assert stages["first_use"]["status"] == "skipped"
+        assert stages["cleanup"]["status"] == "passed"
+    assert verify_temp_roots(ctx["tmpdir"]) == []
+
+
+def test_agent_transport_interruption_fails_verification(
+    tmp_path: Path, verify_assets: dict[str, Path]
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        "agent",
+        "agent-interrupt.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+    )
+    names = normalize_names("agent-interrupt.nvim")
+    transport_path = project / "lua" / names.namespace / "transport.lua"
+    content = transport_path.read_text(encoding="utf-8")
+    assert "local fail_at = opts.fail_at" in content
+    transport_path.write_text(
+        content.replace("local fail_at = opts.fail_at", "local fail_at = opts.fail_at or 1", 1),
+        encoding="utf-8",
+    )
+    proc = _run(project, ctx, verify_assets, source="local")
+    assert proc.returncode == 4, proc.stdout + proc.stderr
+    report = parse_single_json(proc.stdout)
+    for name, manager in manager_map(report).items():
+        stages = stage_map(manager)
+        assert manager["status"] == "failed", name
+        assert stages["first_use"]["status"] == "failed"
+        assert "fixture transport failure" in str(stages["first_use"]["reason"])
+        assert stages["feature"]["status"] == "skipped"
+        assert stages["cleanup"]["status"] == "passed"
+    assert verify_temp_roots(ctx["tmpdir"]) == []
+
+
+def test_rpc_server_timeout_fails_verification(
+    tmp_path: Path, verify_assets: dict[str, Path]
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        "rpc",
+        "rpc-timeout.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+    )
+    server_path = project / "scripts" / "mock_rpc_server.lua"
+    content = server_path.read_text(encoding="utf-8")
+    marker = "local stdout = io.stdout"
+    assert marker in content
+    server_path.write_text(
+        content.replace(
+            marker,
+            marker + "\nvim.wait(2000, function()\n  return false\nend)",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    proc = _run(project, ctx, verify_assets, source="local")
+    assert proc.returncode == 4, proc.stdout + proc.stderr
+    report = parse_single_json(proc.stdout)
+    for name, manager in manager_map(report).items():
+        stages = stage_map(manager)
+        assert stages["first_use"]["status"] == "passed", name
+        assert stages["config"]["status"] == "passed", name
+        assert stages["feature"]["status"] == "failed", (name, stages["feature"])
+        assert "echo request failed" in str(stages["feature"]["reason"])
+        assert stages["cleanup"]["status"] == "passed"
+    assert verify_temp_roots(ctx["tmpdir"]) == []
+
+
+def test_library_shadowed_by_same_name_file_fails_verification(
+    tmp_path: Path, verify_assets: dict[str, Path]
+) -> None:
+    ctx = _context(tmp_path)
+    project = generate_project(
+        tmp_path / "projects",
+        "library",
+        "lib-shadow.nvim",
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+    )
+    names = normalize_names("lib-shadow.nvim")
+    shadow = project / "lua" / f"{names.namespace}.lua"
+    shadow.write_text(
+        "return { clamp = function() return -1 end, version = function() return 'shadow' end }\n",
+        encoding="utf-8",
+    )
+    proc = _run(project, ctx, verify_assets, source="local")
+    assert proc.returncode == 4, proc.stdout + proc.stderr
+    report = parse_single_json(proc.stdout)
+    for name, manager in manager_map(report).items():
+        stages = stage_map(manager)
+        assert stages["feature"]["status"] == "failed", (name, stages["feature"])
+        reason = str(stages["feature"]["reason"])
+        assert (
+            "shadow" in reason.lower() or "mismatch" in reason.lower() or "clamp" in reason.lower()
+        )
+        assert stages["cleanup"]["status"] == "passed"
+    assert verify_temp_roots(ctx["tmpdir"]) == []
+
+
+def _extract_install_snippet(readme: str, marker: str) -> str:
+    match = re.search(
+        rf"<!-- install-config:{re.escape(marker)} -->\s*```lua\n(.*?)```",
+        readme,
+        re.DOTALL,
+    )
+    assert match is not None, f"missing README install snippet marker: {marker}"
+    return match.group(1)
+
+
+def _replay_operation_script(template: str, namespace: str, project_name: str, command: str) -> str:
+    if template == "basic":
+        body = f"""
+local notes = {{}}
+local original = vim.notify
+vim.notify = function(message)
+  notes[#notes + 1] = tostring(message)
+end
+local ok, err = pcall(vim.cmd, {json.dumps(command)})
+vim.notify = original
+assert(ok, tostring(err))
+local message = notes[1] or ""
+assert(message:find({json.dumps(project_name)}, 1, true), message)
+assert(message:find("prefix: my_prefix", 1, true), message)
+assert(require({json.dumps(namespace)}).status().config.prefix == "my_prefix")
+"""
+    elif template == "tui":
+        panel_module = namespace + ".panel"
+        body = f"""
+vim.cmd({json.dumps(command)})
+local plugin = require({json.dumps(namespace)})
+assert(plugin.is_open(), "panel did not open")
+local panel = require({json.dumps(panel_module)})
+local state = panel.state()
+assert(state.open == true and state.winid and state.bufnr)
+local rendered = vim.wait(1500, function()
+  if not vim.api.nvim_buf_is_valid(state.bufnr) then return false end
+  local text = table.concat(vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false), "\\n")
+  return text:find("My Panel", 1, true) ~= nil and text:find("Count: 0", 1, true) ~= nil
+end, 10)
+assert(rendered, "panel did not render documented title/count")
+vim.api.nvim_set_current_win(state.winid)
+local keys = vim.api.nvim_replace_termcodes("+", true, true, true)
+vim.api.nvim_feedkeys(keys, "x", false)
+assert(vim.wait(1500, function() return plugin.status().count == 1 end, 10))
+local close = vim.api.nvim_replace_termcodes("q", true, true, true)
+vim.api.nvim_feedkeys(close, "x", false)
+assert(vim.wait(2000, function() return not plugin.is_open() end, 10))
+assert(not vim.api.nvim_win_is_valid(state.winid))
+assert(not vim.api.nvim_buf_is_valid(state.bufnr))
+"""
+    elif template == "agent":
+        body = f"""
+vim.cmd({json.dumps(command)})
+local plugin = require({json.dumps(namespace)})
+local session = plugin.active_session()
+assert(type(session) == "table", "session did not start")
+assert(vim.wait(5000, function()
+  local state = session:state()
+  return state == "completed" or state == "failed" or state == "cancelled"
+end, 10))
+assert(session:state() == "completed", "state=" .. tostring(session:state()))
+assert(session:response() == "Hello world", tostring(session:response()))
+plugin.close()
+assert(plugin.active_session() == nil)
+"""
+    elif template == "rpc":
+        body = f"""
+local notes = {{}}
+local original = vim.notify
+vim.notify = function(message)
+  notes[#notes + 1] = tostring(message)
+end
+vim.cmd({json.dumps(command)})
+vim.notify = original
+assert(#notes >= 1, "status command did not notify")
+local rpc = require({json.dumps(namespace)})
+local server = vim.api.nvim_get_runtime_file("scripts/mock_rpc_server.lua", false)[1]
+assert(server, "mock server missing from installed runtimepath")
+local client = rpc.new_client({{
+  argv = {{ vim.v.progpath, "--headless", "-u", "NONE", "-l", server }},
+  timeout_ms = 1000,
+}})
+local echoed, err = client:request_sync("echo", {{ value = 42 }}, 1000)
+assert(err == nil, vim.inspect(err))
+assert(echoed.value == 42)
+local _, shutdown_err = client:shutdown()
+assert(shutdown_err == nil, vim.inspect(shutdown_err))
+assert(vim.wait(2000, function() return client:is_exited() end, 10))
+"""
+    else:
+        body = f"""
+local lib = require({json.dumps(namespace)})
+assert(lib.clamp(9, 0, 5) == 5)
+assert(lib.clamp(-3, 0, 5) == 0)
+assert(lib.chunk({{ 1, 2, 3 }}, 2)[2][1] == 3)
+"""
+    return (
+        "local function main()\n" + body + "\n  io.stdout:write('REPLAY_OK\\n')\n"
+        "  io.stdout:flush()\n"
+        "end\n"
+        "local ok, err = xpcall(main, debug.traceback)\n"
+        "if not ok then\n"
+        "  io.stderr:write(tostring(err) .. '\\n')\n"
+        "  vim.cmd('cquit 1')\n"
+        "else\n"
+        "  vim.cmd('cquit 0')\n"
+        "end\n"
+    )
+
+
+@pytest.mark.parametrize("template", ["basic", "tui", "agent", "rpc", "library"])
+@pytest.mark.parametrize("manager", ["lazy", "vim-plug"])
+@pytest.mark.parametrize("source", ["local", "remote"])
+def test_readme_install_snippets_replay_in_isolated_neovim(
+    tmp_path: Path,
+    verify_assets: dict[str, Path],
+    template: str,
+    manager: str,
+    source: str,
+) -> None:
+    from tests.support.verify_helpers import native_env
+
+    ctx = _context(tmp_path)
+    project_name = f"{template}-doc.nvim"
+    project = generate_project(
+        tmp_path / "projects",
+        template,
+        project_name,
+        nvim=str(ctx["nvim"]),
+        git=str(ctx["git"]),
+        commit=source == "remote",
+    )
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    snippet = _extract_install_snippet(readme, f"{manager}-{source}")
+    morph_path = str(verify_assets["morph_path"])
+    if source == "remote":
+        bare = bare_repo_from_project(project, str(ctx["git"]), tmp_path / "mirror")
+        if manager == "lazy":
+            old = f'    "OWNER/{project_name}",'
+            assert old in snippet
+            snippet = snippet.replace(old, f'    url = "file://{bare}",')
+        else:
+            old = f'"https://github.com/OWNER/{project_name}.git"'
+            assert old in snippet
+            snippet = snippet.replace(old, f'"file://{bare}"')
+    if template == "tui":
+        if manager == "lazy":
+            if source == "remote":
+                old_dep = 'dependencies = { { "jrop/morph.nvim", tag = "v0.2.4" } },'
+                assert old_dep in snippet
+                snippet = snippet.replace(
+                    old_dep, f'dependencies = {{ {{ dir = "{morph_path}" }} }},'
+                )
+            else:
+                snippet = snippet.replace("/absolute/path/to/morph.nvim", morph_path)
+        else:
+            if source == "remote":
+                old_dep = (
+                    'vim.fn["plug#"]("https://github.com/jrop/morph.nvim.git", { tag = "v0.2.4" })'
+                )
+                assert old_dep in snippet
+                snippet = snippet.replace(old_dep, f'vim.fn["plug#"]("{morph_path}")')
+            else:
+                snippet = snippet.replace("/absolute/path/to/morph.nvim", morph_path)
+    snippet = snippet.replace(f"/absolute/path/to/{project_name}", str(project.resolve()))
+
+    replay_root = tmp_path / "replay"
+    home = make_user_home(replay_root, "home")
+    tmpdir = replay_root / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    plug_autoload = home / ".local" / "share" / "nvim" / "site" / "autoload"
+    plug_autoload.mkdir(parents=True, exist_ok=True)
+    if manager == "vim-plug":
+        shutil.copy2(verify_assets["plug_path"], plug_autoload / "plug.vim")
+    init_path = home / ".config" / "nvim" / "init.lua"
+    init_text = snippet
+    if manager == "lazy":
+        init_text = (
+            f"vim.opt.rtp:prepend({json.dumps(str(verify_assets['lazy_path']))})\n" + snippet
+        )
+    init_path.write_text(init_text, encoding="utf-8")
+    replay_env = native_env(
+        bin_dir=ctx["bin_dir"],
+        home=home,
+        tmpdir=tmpdir,
+        extra={
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+    )
+    if source == "remote":
+        install_command = "Lazy! install" if manager == "lazy" else "PlugInstall --sync"
+        installed = subprocess.run(
+            [
+                str(ctx["nvim"]),
+                "--headless",
+                "-u",
+                str(init_path),
+                "-i",
+                "NONE",
+                "--cmd",
+                "set noswapfile",
+                "-c",
+                install_command,
+                "-c",
+                "qa!",
+            ],
+            cwd=tmpdir,
+            env=replay_env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+
+    names = normalize_names(project_name)
+    op_script = replay_root / "operation.lua"
+    op_script.write_text(
+        _replay_operation_script(template, names.namespace, project_name, names.command_name),
+        encoding="utf-8",
+    )
+    operation = subprocess.run(
+        [
+            str(ctx["nvim"]),
+            "--headless",
+            "-u",
+            str(init_path),
+            "-i",
+            "NONE",
+            "--cmd",
+            "set noswapfile",
+            "-l",
+            str(op_script),
+        ],
+        cwd=tmpdir,
+        env=replay_env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert operation.returncode == 0, (
+        template,
+        manager,
+        source,
+        operation.stdout + operation.stderr,
+    )
+    assert "REPLAY_OK" in operation.stdout

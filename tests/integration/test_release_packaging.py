@@ -85,9 +85,15 @@ def test_uv_build_wheel_clean_install_templates_dev_test_skill_and_sdist_rebuild
         assert "nvim_forge/skills/nvim-forge/SKILL.md" in wheel_names
         for ref in REQUIRED_REFERENCES:
             assert f"nvim_forge/skills/nvim-forge/{ref}" in wheel_names
+        assert "nvim_forge/templates/_shared/files/scripts_verify.lua.j2" in wheel_names
+        assert "nvim_forge/templates/_shared/files/scripts_verify_managers.lua.j2" in wheel_names
         for template in TEMPLATES:
             assert f"nvim_forge/templates/{template}/manifest.json" in wheel_names
             assert f"nvim_forge/templates/{template}/files/lux.toml.j2" in wheel_names
+            assert (
+                f"nvim_forge/templates/{template}/files/scripts_verify_feature.lua.j2"
+                in wheel_names
+            )
         assert not any(name.startswith("tests/") for name in wheel_names)
         assert not any(
             name.endswith((".env", ".key", ".pem")) or "credential" in name.lower()
