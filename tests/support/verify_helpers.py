@@ -143,10 +143,41 @@ def git_head(project: Path, git: str) -> str:
 
 
 def make_consumer_bin(tmp_path: Path, nvim: str, git: str) -> Path:
+    """Build a PATH that exposes only Neovim, Git and basic system utilities.
+
+    No Python, uv, nvim-forge, Lux or nvim-mcp are exposed. Basic POSIX tools
+    (sed, rm, basename, ...) are included because git submodule and vim-plug
+    invoke them through the shell during clone/cleanup.
+    """
     bin_dir = tmp_path / "consumer-bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for tool in (nvim, git):
-        target = bin_dir / Path(tool).name
+    extras = (
+        "rm",
+        "sh",
+        "basename",
+        "sed",
+        "uname",
+        "dirname",
+        "expr",
+        "tr",
+        "cat",
+        "chmod",
+        "mkdir",
+        "cp",
+        "mv",
+        "ls",
+    )
+    sources = [nvim, git]
+    for name in extras:
+        found = shutil.which(name)
+        if found:
+            sources.append(found)
+    forbidden = {"python", "python3", "uv", "nvim-forge", "lx", "nvim-mcp"}
+    for tool in sources:
+        name = Path(tool).name
+        if name in forbidden:
+            continue
+        target = bin_dir / name
         if not target.exists():
             target.symlink_to(tool)
     return bin_dir
@@ -245,3 +276,48 @@ def verify_temp_roots(tmpdir: Path) -> list[Path]:
     if not tmpdir.is_dir():
         return []
     return sorted(tmpdir.glob("nvim-forge-verify-*"))
+
+
+def make_tls_cert(tmp_path: Path) -> tuple[Path, Path]:
+    openssl = shutil.which("openssl")
+    if not openssl:
+        pytest.skip("openssl is required for the local trusted HTTPS fixture")
+    cert = tmp_path / "tls-cert.pem"
+    key = tmp_path / "tls-key.pem"
+    result = CommandRunner().run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+        ],
+        env=minimal_env(dict(os.environ)),
+        timeout=60,
+    )
+    if not result.ok or not cert.is_file() or not key.is_file():
+        raise RuntimeError(f"failed to generate local TLS certificate: {result.summary()}")
+    return cert, key
+
+
+def bare_repo_from_project(project: Path, git: str, mirror_root: Path) -> Path:
+    mirror_root.mkdir(parents=True, exist_ok=True)
+    repo = mirror_root / "project.git"
+    result = CommandRunner().run(
+        [git, "clone", "--bare", "--quiet", str(project), str(repo)],
+        env=minimal_env(dict(os.environ)),
+        timeout=60,
+    )
+    assert result.ok, result.stderr
+    return repo
