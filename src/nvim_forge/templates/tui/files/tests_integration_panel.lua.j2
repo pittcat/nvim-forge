@@ -16,7 +16,18 @@ local T = MiniTest.new_set({
 })
 
 local function wait_for(condition, timeout_ms)
-  return vim.wait(timeout_ms or 1000, condition, 10)
+  timeout_ms = timeout_ms or 1000
+  local deadline = vim.uv.now() + timeout_ms
+  while true do
+    if condition() then
+      return true
+    end
+    local remaining = deadline - vim.uv.now()
+    if remaining <= 0 then
+      return false
+    end
+    vim.wait(math.min(10, remaining), nil, 0)
+  end
 end
 
 local function buffer_text(bufnr)
