@@ -191,6 +191,11 @@
       "role": "config"
     },
     {
+      "source": "files/scenario_panel.md.j2",
+      "output": "tests/scenarios/panel.md",
+      "role": "engineering"
+    },
+    {
       "source": "files/tests_smoke.lua.j2",
       "output": "tests/smoke.lua",
       "role": "engineering"

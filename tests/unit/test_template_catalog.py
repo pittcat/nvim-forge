@@ -71,6 +71,42 @@ def test_template_feature_support_is_queryable() -> None:
 
 
 @pytest.mark.parametrize("template_id", TEMPLATE_IDS)
+def test_template_exposes_interactive_rule_and_expected_scenarios(template_id: str) -> None:
+    manifest = load_template(template_id)
+    assert ".agents/rules/interactive-testing.md" in manifest.rules
+    public = manifest.to_public_dict()
+    assert ".agents/rules/interactive-testing.md" in public["rules"]
+    assert "agent-tty" not in manifest.requirements.get("runtime_lua_dependencies", [])
+    assert "agent-tty" not in manifest.requirements.get("test_lua_dependencies", [])
+    names = normalize_names(f"scenario-{template_id}.nvim")
+    rendered = render_project(manifest, names)
+    files = {item.path: item.content for item in rendered.files}
+    assert "agent-tty" not in files["lux.toml"]
+
+    scenario_paths = sorted(path for path in files if path.startswith("tests/scenarios/"))
+    if template_id == "tui":
+        assert scenario_paths == ["tests/scenarios/panel.md"]
+        assert names.command_name in files[scenario_paths[0]]
+        assert names.namespace in files[scenario_paths[0]]
+        assert names.command_name in files["AGENTS.md"]
+    elif template_id == "agent":
+        assert scenario_paths == ["tests/scenarios/stream.md"]
+        assert names.command_name in files[scenario_paths[0]]
+        assert names.namespace in files[scenario_paths[0]]
+        assert names.command_name in files["AGENTS.md"]
+    else:
+        assert scenario_paths == []
+        assert "tests/scenarios/" not in files["AGENTS.md"]
+        assert "tests/scenarios/" not in files["CLAUDE.md"]
+
+    for path in scenario_paths:
+        assert path.endswith(".md")
+        assert not path.startswith(("tests/unit/", "tests/integration/", "tests/ui/"))
+        assert path not in files["scripts/test.lua"]
+    assert "tests/scenarios" not in files["scripts/test.lua"]
+
+
+@pytest.mark.parametrize("template_id", TEMPLATE_IDS)
 def test_template_renders_consistent_project_for_each_name(template_id: str) -> None:
     manifest = load_template(template_id)
     for name in ("awesome.nvim", "My-Plugin", "foo_bar"):

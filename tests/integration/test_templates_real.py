@@ -134,6 +134,28 @@ def _verify_contract(
         assert (project / rule).is_file()
         assert rule in agents
         assert (project / rule).stat().st_size > 100
+    assert ".agents/rules/interactive-testing.md" in manifest.rules
+    assert ".agents/rules/interactive-testing.md" in agents
+    assert "tests/scenarios/" not in (project / "scripts" / "test.lua").read_text(encoding="utf-8")
+    expected_scenario = {
+        "tui": "tests/scenarios/panel.md",
+        "agent": "tests/scenarios/stream.md",
+    }.get(template_id)
+    scenario_dir = project / "tests" / "scenarios"
+    if expected_scenario is None:
+        assert not scenario_dir.exists()
+        assert "tests/scenarios/" not in agents
+    else:
+        scenario_file = project / expected_scenario
+        assert scenario_file.is_file()
+        scenario_text = scenario_file.read_text(encoding="utf-8")
+        assert names.command_name in scenario_text
+        assert names.namespace in scenario_text
+        assert expected_scenario in agents
+        assert sorted(path.name for path in scenario_dir.iterdir()) == [
+            Path(expected_scenario).name
+        ]
+    assert "agent-tty" not in (project / "lux.toml").read_text(encoding="utf-8")
     assert names.namespace in (project / "README.md").read_text(encoding="utf-8")
     doc_file = project / "doc" / f"{names.namespace}.txt"
     assert doc_file.is_file()

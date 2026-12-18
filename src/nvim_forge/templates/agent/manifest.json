@@ -197,6 +197,11 @@
       "role": "engineering"
     },
     {
+      "source": "files/scenario_stream.md.j2",
+      "output": "tests/scenarios/stream.md",
+      "role": "engineering"
+    },
+    {
       "source": "files/tests_smoke.lua.j2",
       "output": "tests/smoke.lua",
       "role": "engineering"

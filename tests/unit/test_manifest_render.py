@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,7 @@ def test_list_templates_has_basic_manifest_contract() -> None:
         ".agents/rules/dependencies.md",
         ".agents/rules/testing.md",
         ".agents/rules/debugging.md",
+        ".agents/rules/interactive-testing.md",
     }
     assert rules <= outputs
     assert set(public["rules"]) == rules
@@ -253,3 +255,189 @@ def test_bundled_skill_testing_doc_covers_safe_headless_wrapper() -> None:
     assert "own process group" in compact_testing
     assert "force-kill" in compact_testing
     assert "temporary directory" in compact_testing
+
+
+TEMPLATE_IDS = ["basic", "library", "tui", "agent", "rpc"]
+SCENARIO_PATHS = {
+    "tui": "tests/scenarios/panel.md",
+    "agent": "tests/scenarios/stream.md",
+}
+
+
+@pytest.mark.parametrize("template_id", TEMPLATE_IDS)
+def test_interactive_rule_entries_and_scenarios_are_wired(template_id: str) -> None:
+    manifest = load_template(template_id)
+    declared_rules = {
+        item.output for item in manifest.files if item.output.startswith(".agents/rules/")
+    }
+    assert declared_rules == set(manifest.rules)
+    assert ".agents/rules/interactive-testing.md" in manifest.rules
+
+    for name in (f"Guide {template_id}.nvim".replace(" ", "-"), f"other_{template_id}_space"):
+        names = normalize_names(name)
+        rendered = render_project(manifest, names)
+        files = {item.path: item.content for item in rendered.files}
+        rule = files[".agents/rules/interactive-testing.md"]
+        compact_rule = " ".join(rule.split())
+
+        for needle in (
+            "agent-tty skills get agent-tty",
+            "agent-tty doctor --json",
+            "AGENT_TTY_HOME",
+            "result.ok",
+            "result.timedOut",
+            "Chromium",
+            "actual key presses",
+            "timeout",
+            "hit-enter",
+            "Lua callbacks",
+            "unverified",
+            "scripts/dev.lua",
+            "user's working Neovim",
+            "cleanup",
+            "lux.toml",
+            "separate rows or columns",
+            "screenshot baselines",
+        ):
+            assert needle in compact_rule, (template_id, needle)
+
+        agents = files["AGENTS.md"]
+        assert agents == files["CLAUDE.md"]
+        assert ".agents/rules/interactive-testing.md" in agents
+        assert any(
+            ".agents/rules/interactive-testing.md" in line and "|" in line
+            for line in agents.splitlines()
+        )
+        assert ".agents/rules/interactive-testing.md" in files[".agents/rules/testing.md"]
+        assert ".agents/rules/interactive-testing.md" in files[".agents/rules/debugging.md"]
+
+        references = set(
+            re.findall(
+                r"`((?:\.agents/rules|tests/scenarios)/[^`]+\.md)`",
+                "\n".join(
+                    (
+                        agents,
+                        files[".agents/rules/testing.md"],
+                        files[".agents/rules/debugging.md"],
+                        rule,
+                    )
+                ),
+            )
+        )
+        for ref in references:
+            assert ref in files, (template_id, ref)
+
+        scenario_paths = {path for path in files if path.startswith("tests/scenarios/")}
+        expected_scenario = SCENARIO_PATHS.get(template_id)
+        if expected_scenario is None:
+            assert not scenario_paths
+            for text in (
+                agents,
+                files[".agents/rules/testing.md"],
+                files[".agents/rules/debugging.md"],
+                rule,
+            ):
+                assert "tests/scenarios/" not in text
+            continue
+
+        assert scenario_paths == {expected_scenario}
+        scenario = files[expected_scenario]
+        assert names.command_name in scenario
+        assert names.namespace in scenario
+        assert set(re.findall(r":[A-Z][A-Za-z0-9_]*", scenario)) == {":" + names.command_name}
+        for needle in (
+            "agent-tty skills get agent-tty",
+            "agent-tty doctor --json",
+            "AGENT_TTY_HOME",
+            "scripts/dev.lua",
+            "--cols 100 --rows 30",
+            "agent-tty destroy",
+            "agent-tty list --json",
+            "--timeout",
+            ".agents/rules/interactive-testing.md",
+        ):
+            assert needle in scenario, (template_id, needle)
+        if template_id == "tui":
+            for needle in ("Count: 0", "Count: 1", "Parity: odd", "Parity: even", "focus-restored"):
+                assert needle in scenario, needle
+            assert "--cols 90 --rows 26" in scenario
+        else:
+            for needle in (
+                "state: completed",
+                "Deterministic fixture response",
+                "state: streaming",
+                "state: cancelled",
+                "cancelled from UI",
+                "delay_ms = 1500",
+                "timeout_ms = 20000",
+                "state: failed",
+            ):
+                assert needle in scenario, needle
+        assert expected_scenario in agents
+
+
+def test_bundled_skill_docs_cover_interactive_guidance() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    skill_root = repo_root / "skills" / "nvim-forge"
+    skill_md = " ".join((skill_root / "SKILL.md").read_text(encoding="utf-8").split())
+    testing = " ".join(
+        (skill_root / "references" / "testing.md").read_text(encoding="utf-8").split()
+    )
+    layout = " ".join(
+        (skill_root / "references" / "project-layout.md").read_text(encoding="utf-8").split()
+    )
+    templates_doc = " ".join(
+        (repo_root / "docs" / "templates.md").read_text(encoding="utf-8").split()
+    )
+
+    for needle in (
+        ".agents/rules/interactive-testing.md",
+        "tests/scenarios/panel.md",
+        "tests/scenarios/stream.md",
+        "agent-tty skills get agent-tty",
+        "agent-tty doctor --json",
+        "never auto-install",
+        "automatic upgrade",
+    ):
+        assert needle in skill_md, needle
+    assert "included in generated projects" in skill_md
+
+    for needle in (
+        ".agents/rules/interactive-testing.md",
+        "tests/scenarios/panel.md",
+        "tests/scenarios/stream.md",
+        "agent-tty skills get agent-tty",
+        "agent-tty doctor --json",
+        "result.ok",
+        "result.timedOut",
+        "Chromium",
+        "AGENT_TTY_HOME",
+        "lux.toml",
+        "unverified",
+        "separately",
+    ):
+        assert needle in testing, needle
+
+    for needle in (
+        "interactive-testing.md",
+        "tests/scenarios/*.md",
+        "agent-tty",
+        "lux.toml",
+        "automatic upgrade",
+    ):
+        assert needle in layout, needle
+
+    for needle in (
+        ".agents/rules/interactive-testing.md",
+        "tests/scenarios/panel.md",
+        "tests/scenarios/stream.md",
+        "agent-tty skills get agent-tty",
+        "agent-tty doctor --json",
+        "result.ok",
+        "result.timedOut",
+        "Chromium",
+        "unverified",
+        "tests/scenarios/*.md",
+        "automatic upgrade",
+    ):
+        assert needle in templates_doc, needle
