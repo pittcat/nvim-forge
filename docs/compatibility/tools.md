@@ -59,9 +59,9 @@ Neovim probe details:
 
 - Default (`nvim-forge bootstrap`, `--dry-run`): prints missing tools, sources,
   pinned URLs/checksums and actions; writes nothing.
-- `--execute --tool lx --target-dir DIR`: only Linux x86_64 with pinned SHA-256
-  is implemented; downloads to a temp dir, verifies checksum, extracts only the
-  `lx` member, refuses overwrite, never changes PATH.
+- `--execute --tool lx --target-dir DIR`: Linux x86_64 and macOS arm64 with
+  pinned SHA-256 are implemented; downloads to a temp dir, verifies checksum,
+  extracts only the `lx` member, refuses overwrite, never changes PATH.
 - Other tools/platforms: manual instructions only; no shell pipes, no sudo, no
   automatic network installs.
 - Known local provisioning used for development: Lux 0.55.10 release tarball

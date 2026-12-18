@@ -26,17 +26,26 @@ from nvim_forge.result import Result
 
 LUX_VERSION = "0.55.10"
 LUX_ARCHIVE_SHA256 = "676fb1ea3f7cc533b8e56d69038d8e041125f07e16dffcd48b4e4a641cfbba8c"
+LUX_DARWIN_ARM64_ARCHIVE_SHA256 = "6be3e0c050d8531b7122dbf5e098a3c863b73c3570ca884caf6d2269e8d30d0b"
 LUX_RELEASE_BASE = f"https://github.com/lumen-oss/lux/releases/download/v{LUX_VERSION}"
 
 
 def _lx_asset(machine: str) -> tuple[str, str] | None:
     normalized = machine.lower().replace("amd64", "x86_64").replace("aarch64", "arm64")
-    assets = {
-        "x86_64": ("lx-x86_64-unknown-linux-gnu.tar.gz", LUX_ARCHIVE_SHA256),
-        "arm64": ("lx-aarch64-unknown-linux-gnu.tar.gz", ""),
-    }
-    if sys.platform.startswith("linux") and normalized in assets:
-        return assets[normalized]
+    if sys.platform.startswith("linux"):
+        assets = {
+            "x86_64": ("lx-x86_64-unknown-linux-gnu.tar.gz", LUX_ARCHIVE_SHA256),
+            "arm64": ("lx-aarch64-unknown-linux-gnu.tar.gz", ""),
+        }
+        return assets.get(normalized)
+    if sys.platform == "darwin":
+        assets = {
+            "arm64": (
+                "lx-aarch64-apple-darwin.tar.gz",
+                LUX_DARWIN_ARM64_ARCHIVE_SHA256,
+            ),
+        }
+        return assets.get(normalized)
     return None
 
 
@@ -76,7 +85,6 @@ def _manual_lx_command() -> str:
 
 def _tool_plans(config: AppConfig) -> list[dict[str, Any]]:
     machine = platform.machine()
-    system = platform.system()
     lx_asset = _lx_asset(machine)
     lx_present = LuxAdapter(config.tools.lx, env=minimal_env(config.env)).is_available()
     mcp_present = NvimMcpAdapter(config.tools.nvim_mcp, env=minimal_env(config.env)).is_available()
@@ -88,11 +96,11 @@ def _tool_plans(config: AppConfig) -> list[dict[str, Any]]:
         "status": "present" if lx_present else "missing",
         "source": "https://github.com/lumen-oss/lux releases",
         "version": LUX_VERSION,
-        "installable": system == "Linux" and lx_asset is not None and bool(lx_asset[1]),
+        "installable": lx_asset is not None and bool(lx_asset[1]),
         "action": None,
         "manual": _manual_lx_command(),
     }
-    if lx_asset and system == "Linux":
+    if lx_asset:
         asset_name, sha = lx_asset
         lx_plan["url"] = f"{LUX_RELEASE_BASE}/{asset_name}"
         lx_plan["sha256"] = sha or None

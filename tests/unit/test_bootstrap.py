@@ -47,7 +47,10 @@ def test_bootstrap_dry_run_plan_writes_nothing(tmp_path: Path) -> None:
     tools = {item["name"]: item for item in result.data["tools"]}
     assert tools["lx"]["status"] == "missing"
     assert tools["lx"]["required"] is True
-    assert tools["lx"]["sha256"] == bootstrap.LUX_ARCHIVE_SHA256
+    asset = bootstrap._lx_asset(platform.machine())
+    assert asset is not None
+    assert tools["lx"]["url"] == f"{bootstrap.LUX_RELEASE_BASE}/{asset[0]}"
+    assert tools["lx"]["sha256"] == asset[1]
     assert tools["nvim"]["installable"] is False
     assert tools["stylua"]["required"] is False
     assert tools["nvim-mcp"]["status"] == "missing"
