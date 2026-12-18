@@ -43,6 +43,10 @@ lx sync --lua-version 5.1
 5. Confirm no Neovim child instance, RPC socket, or temporary directory is left
    behind (test hooks stop child processes; isolated envs clean up).
 
+For command output, notifications, key handling, floating windows or
+screen-layout defects, follow the reproduction and actual-key replay protocol
+in `.agents/rules/interactive-testing.md`.
+
 ## 3. MCP sandbox debugging (when nvim-mcp is configured; validated with nvim-mcp 0.7.2)
 
 Project configs `.mcp.json` and `.codex/config.toml` register the local stdio

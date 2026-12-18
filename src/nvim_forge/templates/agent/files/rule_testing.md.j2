@@ -39,3 +39,6 @@ mini.test.
   windows/buffers/keymaps cleanup and error messages; failures must yield
   non-zero exit codes.
 - Mock CLI tests must remain local, deterministic, no network/API keys.
+- For streaming UI state, rendering or cancel-key changes, follow
+  `.agents/rules/interactive-testing.md` and `tests/scenarios/stream.md`;
+  native tests remain mandatory.

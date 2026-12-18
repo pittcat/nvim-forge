@@ -37,6 +37,9 @@ lx sync --lua-version 5.1
 5. Confirm no temp directories/processes remain; report actual exit codes and
    failure output, not assumptions.
 
+For Neovim consumer-side UI/input or rendering defects, follow
+`.agents/rules/interactive-testing.md`; pure Lua logic stays in native tests.
+
 ## 3. MCP sandbox debugging (when nvim-mcp is configured; validated with nvim-mcp 0.7.2)
 
 Project configs `.mcp.json` and `.codex/config.toml` register the local stdio

@@ -37,3 +37,6 @@ mini.test.
 - Assert error codes/messages and observable sent frames; not just absence of
   crashes.
 - Keep mock server methods deterministic, local and stdio-only (no network).
+- For user-visible commands, status messages, windows or screen output, follow
+  `.agents/rules/interactive-testing.md`; protocol behavior stays in native
+  unit/integration tests and logs.

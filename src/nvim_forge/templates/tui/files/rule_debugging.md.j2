@@ -30,6 +30,10 @@
    Window close tests should exercise both `require("{{ namespace }}").close()`
    and external `WinClosed`.
 
+For panel keys, focus, resize or rendered-screen defects, follow
+`.agents/rules/interactive-testing.md` and `tests/scenarios/panel.md`; send
+actual keys and re-observe the current screen.
+
 ## 3. MCP sandbox debugging (when nvim-mcp is configured; validated with nvim-mcp 0.7.2)
 
 Project configs `.mcp.json` and `.codex/config.toml` register the local stdio

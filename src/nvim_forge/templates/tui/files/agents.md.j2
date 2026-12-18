@@ -25,6 +25,7 @@ Targets Neovim >= {{ min_nvim }} (LuaJIT).
 | `tests/integration/test_panel.lua` | Child Neovim lifecycle/key/cleanup tests |
 | `tests/ui/test_panel_ui.lua` | Screen text/key change/reference screenshot |
 | `tests/screenshots/panel_ui.txt` | Committed UI reference baseline |
+| `tests/scenarios/panel.md` | Repeatable terminal scenario for panel keys, resize, focus and cleanup |
 | `scripts/test.lua`, `tests/minimal_init.lua` | mini.test runner + Lux dependency loader |
 | `doc/{{ namespace }}.txt` | Neovim help |
 | `lux.toml`, `lux.lock` | Lux manifest/lockfile |
@@ -36,6 +37,7 @@ Targets Neovim >= {{ min_nvim }} (LuaJIT).
 | Change panel component/keys/state | `.agents/rules/architecture.md`, `.agents/rules/neovim-api.md`, `.agents/rules/lua-style.md` |
 | Change window/keymap/automcd cleanup | `.agents/rules/neovim-api.md`, `.agents/rules/testing.md` |
 | UI screenshots and tests | `.agents/rules/testing.md` |
+| Reproduce or fix panel keys, focus, resize or rendering issues | `.agents/rules/interactive-testing.md`, `tests/scenarios/panel.md` |
 | Dependencies (morph.nvim pin) / release | `.agents/rules/dependencies.md` |
 | Reproduce a failure | `.agents/rules/debugging.md` |
 

@@ -24,6 +24,10 @@
    `client:is_exited()`, ensure no uv handle/child process/socket/temp dir is
    left behind. A timeout must kill/cleanup the process tree.
 
+For user-visible commands, status messages, windows or screen-output defects,
+follow `.agents/rules/interactive-testing.md`; protocol defects stay in native
+tests and captured frames/logs.
+
 ## 3. MCP sandbox debugging (when nvim-mcp is configured; validated with nvim-mcp 0.7.2)
 
 Project configs `.mcp.json` and `.codex/config.toml` register the local stdio

@@ -50,3 +50,7 @@ mini.test (or morph.nvim missing causes test failure with hint to run `lx sync`)
 - Assert observable buffer/window/extmark/keymap/state effects, including
   cleanup; failures must propagate to non-zero exit codes.
 - Tests run in isolated HOME/XDG without user config or network.
+- For panel keys, focus, resize or rendering changes, follow
+  `.agents/rules/interactive-testing.md` and `tests/scenarios/panel.md`; native
+  tests and screenshot assertions stay mandatory and baselines are never
+  updated automatically.

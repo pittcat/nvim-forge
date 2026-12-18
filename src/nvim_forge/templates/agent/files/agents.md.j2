@@ -27,6 +27,7 @@ are a deterministic in-process fixture and a local JSON-line mock CLI.
 | `scripts/mock_agent_cli.lua` | Deterministic local mock CLI (newline JSON protocol) |
 | `tests/unit/test_config.lua`, `tests/unit/test_session.lua` | Unit tests |
 | `tests/integration/test_stream_ui.lua` | Real child Neovim UI/keys/transports/cleanup |
+| `tests/scenarios/stream.md` | Repeatable terminal scenario for streaming completion, cancellation and cleanup |
 | `tests/smoke.lua` | Fixture session + UI smoke |
 | `scripts/test.lua`, `tests/minimal_init.lua` | mini.test runner + Lux loader |
 | `doc/{{ namespace }}.txt` | Neovim help |
@@ -39,6 +40,7 @@ are a deterministic in-process fixture and a local JSON-line mock CLI.
 | Change session state machine/events/cancel/timeout | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
 | Add/change a transport (fixture/cli/custom) | `.agents/rules/architecture.md`, `.agents/rules/neovim-api.md` |
 | Change streaming UI/window/keymaps/cleanup | `.agents/rules/neovim-api.md`, `.agents/rules/testing.md` |
+| Reproduce or fix streaming UI state, rendering or cancel-key issues | `.agents/rules/interactive-testing.md`, `tests/scenarios/stream.md` |
 | Tests / mock CLI protocol | `.agents/rules/testing.md` |
 | Dependencies / release | `.agents/rules/dependencies.md` |
 | Reproduce a failure | `.agents/rules/debugging.md` |
