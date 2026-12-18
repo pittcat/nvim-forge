@@ -10,6 +10,7 @@
 | 06 Agent Skill | PASS（复核修复） | [06-REPORT.md](06-REPORT.md) |
 | 07 Package/Release | PASS（复核修复） | [07-REPORT.md](07-REPORT.md) |
 | 08 Final Acceptance | PASS（本地复核；远程 CI 待运行） | [08-REPORT.md](08-REPORT.md) · [FINAL_REPORT.md](FINAL_REPORT.md) |
+| 09 Plugin Manager Verification | PASS（本地；外部远程与远程 CI 待验证） | [09-REPORT.md](09-REPORT.md) |
 
 ## 当前阶段
 
