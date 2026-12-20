@@ -114,6 +114,32 @@ class GitAdapter(Adapter):
         result = self.status_porcelain(cwd, env=env)
         return result.ok and bool(result.stdout.strip())
 
+    def list_tree(
+        self, cwd: Path, commit: str, *, env: Mapping[str, str] | None = None
+    ) -> CommandResult:
+        """List tracked entries at an exact commit without touching the worktree."""
+        if not commit or commit.startswith("-") or any(ch in commit for ch in "\r\n\x00"):
+            return CommandResult(
+                argv=("git", "ls-tree", commit),
+                returncode=2,
+                stderr="invalid commit reference",
+                failure_kind="invalid_argv",
+            )
+        return self._run(cwd, ["ls-tree", "-r", "-z", "--full-tree", commit], env=env, timeout=120)
+
+    def read_blob(
+        self, cwd: Path, blob: str, *, env: Mapping[str, str] | None = None
+    ) -> CommandResult:
+        """Read a Git blob by object id."""
+        if not blob or blob.startswith("-") or any(ch in blob for ch in "\r\n\x00"):
+            return CommandResult(
+                argv=("git", "cat-file", blob),
+                returncode=2,
+                stderr="invalid blob reference",
+                failure_kind="invalid_argv",
+            )
+        return self._run(cwd, ["cat-file", "blob", blob], env=env, timeout=120)
+
     def clone(
         self,
         url: str,

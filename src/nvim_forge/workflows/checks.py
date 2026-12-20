@@ -19,6 +19,7 @@ from nvim_forge.errors import (
     PathSafetyError,
 )
 from nvim_forge.paths import atomic_write_bytes, safe_join
+from nvim_forge.project import read_project_metadata
 from nvim_forge.result import Result
 from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
 
@@ -120,6 +121,15 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
     else:
         probe = nvim_adapter.probe(env=probe_env)
         status = "ok" if probe.compatible else "incompatible"
+        isolated_ok = True
+        isolated_reason: str | None = None
+        if status == "ok":
+            isolated = nvim_adapter.probe_isolated(base_env=config.env)
+            isolated_ok = isolated.ok
+            if not isolated.ok:
+                status = "isolated_failed"
+                detail = (isolated.stderr or isolated.stdout).strip()
+                isolated_reason = detail[:500] if detail else isolated.summary()
         if status != "ok":
             required_ok = False
         required_tools["nvim"] = {
@@ -128,10 +138,19 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
             "version": probe.version,
             "lua": probe.lua_version,
             "required": True,
+            "isolated_ok": isolated_ok,
+            "isolated_error": isolated_reason,
         }
-        if status != "ok":
+        if not probe.compatible:
             result.add_diagnostic(
                 "error", "nvim_incompatible", "nvim incompatible: " + "; ".join(probe.issues)
+            )
+        elif not isolated_ok:
+            result.add_diagnostic(
+                "error",
+                "nvim_isolated_failed",
+                "nvim failed isolated startup: "
+                + (isolated_reason or "launcher depends on real HOME; set NVIM_FORGE_NVIM"),
             )
 
     lux_adapter = LuxAdapter(config.tools.lx, runner=runner, env=probe_env)
@@ -167,6 +186,16 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
             add_check("lux.toml", True, "parsed")
         except tomllib.TOMLDecodeError as exc:
             add_check("lux.toml", False, f"invalid TOML: {exc}")
+
+    project_metadata, metadata_conflicts = read_project_metadata(root)
+    template_id: str | None = None
+    if metadata_conflicts:
+        add_check("project metadata", False, metadata_conflicts[0]["message"])
+    elif project_metadata is not None:
+        template_id = str(project_metadata["template"])
+        add_check("project metadata", True, f"template: {template_id}")
+    else:
+        add_check("project metadata", True, "absent (legacy project)", skipped=True)
 
     lock_path = root / "lux.lock"
     if not lock_path.is_file():
@@ -211,7 +240,9 @@ def run_check(config: AppConfig) -> Result[dict[str, Any]]:
         f"found: {', '.join(entry_modules)}" if entry_modules else "no lua/<namespace>/init.lua",
     )
     plugin_dir = root / "plugin"
-    if not plugin_dir.is_dir():
+    if template_id == "library":
+        add_check("plugin entry", True, "not required for library template", skipped=True)
+    elif not plugin_dir.is_dir():
         add_check("plugin entry", True, "no plugin directory (library-style)", skipped=True)
     else:
         plugin_files = sorted(plugin_dir.glob("*.lua"))

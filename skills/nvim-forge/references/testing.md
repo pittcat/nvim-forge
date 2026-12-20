@@ -41,13 +41,29 @@ cleanup and separate result reporting. `tui` projects also generate
   (child screen + keys + reference screenshot). `library` also has standalone
   `tests/pure_lua_spec.lua` (Lua 5.1 + LuaJIT via `nvim -l`).
 - Native entry `scripts/test.lua`:
-  `nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit|integration|ui|all [--report PATH]`.
-  Exit codes: `0` pass, `1` failure/empty cases, `2` invalid args, `3` missing
-  mini.test. It resolves project root from its own path (works from any cwd).
+  `nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite smoke|unit|integration|ui|all [--report PATH]`.
+  `--suite smoke` runs `tests/smoke.lua` and requires the explicit `smoke: ok`
+  marker; `all` remains the mini.test unit/integration/UI set. Exit codes:
+  `0` pass, `1` failure/empty/missing marker, `2` invalid args, `3` missing
+  mini.test or target runtime profile. It resolves project root from its own
+  path (works from any cwd).
 - Forge `test` parses the `nvim-forge.test/v1` report; reports case counts only
   when a valid report exists (`fine_grained_cases`), never invents counts for
   missing/invalid reports; empty cases/missing report/timeout/failure -> exit 4.
   Skipped cases are tracked via wrapped `MiniTest.skip`.
+- Forge `test --suite smoke` runs `tests/smoke.lua` directly in runtime-only
+  isolation and returns `nvim-forge.smoke/v1` data with `marker: "smoke: ok"`.
+  It succeeds without `mini.nvim` when runtime dependencies are present;
+  missing `morph.nvim` in `tui` or a missing target profile exits 3 with the
+  `lx sync --lua-version 5.1` hint, and assertion failure/abnormal exit/empty
+  output exits 4.
+- `tests/minimal_init.lua`/`scripts/lib/dependencies.lua` restrict loading to
+  `.lux/5.1` (plus `test_dependencies/5.1` for mini.test), exclude project
+  snapshots/build deps, disable user plugin loading (`noloadplugins`,
+  restricted runtimepath/packpath/Lua paths) and source project plugin entries
+  once. Dev/smoke set `NVIM_FORGE_RUNTIME_ONLY=1`; native commands use
+  `--clean`. `nvim-forge sync` is the explicit dependency step; `new`/`init`
+  never sync silently.
 - Failure gates: injected failing case, skipped case, timeout killing process
   tree and cleaning sandbox, missing test dependency -> environment error,
   missing required tools in `check`, missing optional tools warnings, UI baseline
@@ -79,7 +95,7 @@ else
 end
 ```
 
-Run `nvim --headless -u tests/minimal_init.lua -l wrapper.lua <script.lua>`
+Run `nvim --headless --clean -u tests/minimal_init.lua -l wrapper.lua <script.lua>`
 from an outer process with explicit argv, cwd, minimal env, its own process
 group and a timeout. A normal script returns 0; load errors and assertion
 errors exit non-zero promptly while keeping the `file:line` location in stderr.

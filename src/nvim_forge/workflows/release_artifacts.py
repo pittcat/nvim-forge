@@ -97,6 +97,7 @@ def write_dist_artifacts(
     rockspec_bytes: bytes,
     source_bytes: bytes,
     force: bool,
+    extra_manifest: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bytes]:
     """Validate, prepare and atomically commit dist/ artifacts and manifest."""
     dist = root / "dist"
@@ -124,7 +125,7 @@ def write_dist_artifacts(
                 "publishable": publishable if purpose == "luarocks-rockspec" else True,
             }
         )
-    manifest_doc = {
+    manifest_doc: dict[str, Any] = {
         "schema_version": ARTIFACT_MANIFEST_SCHEMA,
         "generator": f"nvim-forge {__version__}",
         "package": package,
@@ -136,6 +137,8 @@ def write_dist_artifacts(
         "restrictions": list(restrictions),
         "artifacts": artifact_entries,
     }
+    if extra_manifest:
+        manifest_doc.update(extra_manifest)
     manifest_bytes = (json.dumps(manifest_doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
     conflicts: list[str] = []

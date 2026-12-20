@@ -21,8 +21,9 @@ from nvim_forge.errors import (
     EnvironmentProblemError,
     UsageError,
 )
+from nvim_forge.project import metadata_names, read_project_metadata
 from nvim_forge.result import DiagnosticLevel, Result
-from nvim_forge.workflows.isolated_env import resolve_project_root
+from nvim_forge.workflows.isolated_env import nvim_isolation_error, resolve_project_root
 
 VERIFY_PROTOCOL = "nvim-forge.verify/v1"
 VERIFY_ENTRY = "scripts/verify.lua"
@@ -219,34 +220,32 @@ def _resolve_optional_path(
 
 
 def _load_metadata(root: Path) -> dict[str, str] | None:
-    metadata_path = root / ".nvim-forge.json"
-    if not metadata_path.is_file() or metadata_path.is_symlink():
+    payload, conflicts = read_project_metadata(root)
+    if conflicts:
+        raise UsageError(
+            f"project metadata is invalid: {conflicts[0]['message']}",
+            code="metadata_invalid",
+            hint="Fix or remove .nvim-forge.json, or pass explicit project paths.",
+            details={"conflicts": conflicts, "project_root": str(root)},
+        )
+    if payload is None:
         return None
-    try:
-        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    template = payload.get("template")
-    names = payload.get("names")
-    if not isinstance(template, str) or template not in VALID_TEMPLATES:
-        return None
-    if not isinstance(names, dict):
-        return None
-    namespace = names.get("namespace")
-    project_name = payload.get("project_name", names.get("project_name"))
-    if (
-        not isinstance(namespace, str)
-        or not namespace
-        or not isinstance(project_name, str)
-        or not project_name
-    ):
-        return None
+    names = metadata_names(payload)
+    if names is None:
+        raise UsageError(
+            "project metadata is missing complete project names",
+            code="metadata_invalid",
+        )
+    template = str(payload["template"])
+    if template not in VALID_TEMPLATES:
+        raise UsageError(
+            f"project metadata has unknown template: {template!r}",
+            code="metadata_invalid",
+        )
     return {
         "template": template,
-        "namespace": namespace,
-        "project_name": project_name,
+        "namespace": names.namespace,
+        "project_name": names.project_name,
     }
 
 
@@ -639,6 +638,10 @@ def run_verify(
             code="nvim_missing",
             hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
         )
+    if runner is None:
+        isolated_probe = adapter.probe_isolated(base_env=config.env)
+        if not isolated_probe.ok:
+            raise nvim_isolation_error(adapter, isolated_probe)
     args = [
         "--json",
         "--manager",

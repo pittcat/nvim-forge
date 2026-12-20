@@ -13,7 +13,7 @@ from typing import Any
 import tomlkit
 
 from nvim_forge.adapters import NvimMcpAdapter, minimal_env
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, SkillEntry
+from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, SkillEntry, required_skill_resources
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -234,9 +234,15 @@ def verify_skill_dirs(root: Path, dirs: list[str] | tuple[str, ...]) -> list[str
             problems.append(f"{rel}: directory missing")
             continue
         for name in EXPECTED_SKILLS:
-            skill_file = directory / name / "SKILL.md"
+            skill_dir = directory / name
+            skill_file = skill_dir / "SKILL.md"
             if not skill_file.is_file():
                 problems.append(f"{rel}: missing {name}/SKILL.md")
+                continue
+            for resource in required_skill_resources(skill_dir):
+                resource_file = skill_dir / resource
+                if not resource_file.is_file() or resource_file.is_symlink():
+                    problems.append(f"{rel}: missing {name}/{resource}")
         hashes = expected_skill_hashes(directory)
         if not hashes:
             problems.append(f"{rel}: no skill files installed")

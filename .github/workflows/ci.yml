@@ -55,6 +55,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check src tests
+      - name: Check platform CI matrix consistency
+        run: uv run python .github/scripts/check_ci_matrix.py
 
   python-tests:
     name: Python tests (Linux)
@@ -162,6 +164,77 @@ jobs:
         with:
           name: nvim-mcp-linux
           path: ${{ runner.temp }}/mcp/bin/nvim-mcp
+          if-no-files-found: error
+
+  platform-smoke:
+    name: Platform smoke (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-14
+          - name: windows-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: false
+      - name: Install pinned tools without MCP
+        uses: ./.github/actions/setup-tools
+        with:
+          nvim-version: ${{ env.NVIM_STABLE }}
+          with-mcp: false
+          uv-version: ${{ env.UV_VERSION }}
+          lux-version: ${{ env.LUX_VERSION }}
+          stylua-version: ${{ env.STYLUA_VERSION }}
+          nvim-mcp-rev: ${{ env.NVIM_MCP_REV }}
+      - name: Sync locked Python environment
+        shell: bash
+        run: uv sync --locked
+      - name: Record platform tool versions
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit"
+          {
+            echo "job=platform-${{ matrix.name }}"
+            echo "nvim=$(nvim --version | head -n 1)"
+            echo "lx=$(lx --version | head -n 1)"
+            echo "stylua=$(stylua --version | head -n 1)"
+            echo "python=$(python --version)"
+            echo "mcp=disabled (no-MCP platform smoke)"
+          } | tee "$RUNNER_TEMP/versions-platform-${{ matrix.name }}.txt"
+      - name: Exercise no-MCP generation, sync, isolation and smoke
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/platform"
+          uv run --project "$GITHUB_WORKSPACE" nvim-forge new platform-demo.nvim \
+            --template basic --no-mcp --path "$RUNNER_TEMP/platform" --json
+          cd "$RUNNER_TEMP/platform/platform-demo.nvim"
+          uv run --project "$GITHUB_WORKSPACE" nvim-forge sync --lua-version 5.1 --json
+          uv run --project "$GITHUB_WORKSPACE" nvim-forge test --suite smoke --json
+          uv run --project "$GITHUB_WORKSPACE" nvim-forge dev --headless
+      - name: Run portable Python tests on platform
+        shell: bash
+        run: |
+          uv run pytest -q --junitxml="$RUNNER_TEMP/junit/platform-${{ matrix.name }}.xml" \
+            tests/integration/test_installed_cli.py
+      - name: Enforce no skipped required tests
+        shell: bash
+        run: |
+          uv run python .github/scripts/check_junit.py \
+            "$RUNNER_TEMP/junit/platform-${{ matrix.name }}.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-platform-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/junit/*.xml
+            ${{ runner.temp }}/versions-platform-${{ matrix.name }}.txt
           if-no-files-found: error
 
   smoke:

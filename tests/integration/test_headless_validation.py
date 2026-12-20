@@ -22,6 +22,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _require_nvim() -> str:
+    override = os.environ.get("NVIM_FORGE_NVIM")
+    if override:
+        return override
     nvim = shutil.which("nvim")
     if not nvim:
         pytest.skip("required real tool not available on PATH: nvim")

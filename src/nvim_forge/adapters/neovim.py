@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from nvim_forge.adapters.base import Adapter, CommandResult
-from nvim_forge.adapters.runner import CommandRunner
+from nvim_forge.adapters.runner import CommandRunner, minimal_env
 from nvim_forge.adapters.versions import format_version, parse_version, version_at_least
 
 MINIMUM_VERSION = (0, 10, 0)
@@ -143,6 +146,7 @@ class NeovimAdapter(Adapter):
         self,
         args: list[str],
         *,
+        cwd: str | Path | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float = 60.0,
         stream: bool = False,
@@ -156,6 +160,7 @@ class NeovimAdapter(Adapter):
             )
         return self.runner.run(
             [self.executable, *args],
+            cwd=cwd,
             env=env if env is not None else self.env,
             timeout=timeout,
             stream=stream,
@@ -170,6 +175,75 @@ class NeovimAdapter(Adapter):
             if stripped.lower().startswith("nvim "):
                 return stripped.split(" ", 1)[1].strip().removeprefix("v")
         return None
+
+    def probe_isolated(
+        self,
+        *,
+        base_env: Mapping[str, str] | None = None,
+        timeout: float = 30.0,
+    ) -> CommandResult:
+        """Verify the launcher can start in a fresh HOME/XDG sandbox.
+
+        Uses an empty working directory and no project files so launcher shims
+        depending on the user's real home are classified before real workflows.
+        """
+        sandbox = Path(tempfile.mkdtemp(prefix="nvim-forge-probe-")).resolve()
+        try:
+            home = sandbox / "home"
+            for directory in (
+                home / ".config",
+                home / ".local" / "share",
+                home / ".local" / "state",
+                home / ".cache",
+                sandbox / "tmp",
+                sandbox / "run",
+            ):
+                directory.mkdir(parents=True, exist_ok=True)
+            env = minimal_env(base_env)
+            env.update(
+                {
+                    "HOME": str(home),
+                    "USERPROFILE": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_CACHE_HOME": str(home / ".cache"),
+                    "XDG_RUNTIME_DIR": str(sandbox / "run"),
+                    "TMPDIR": str(sandbox / "tmp"),
+                    "TEMP": str(sandbox / "tmp"),
+                    "TMP": str(sandbox / "tmp"),
+                    "NVIM_APPNAME": "nvim-forge-probe",
+                    "NVIM_FORGE_ISOLATED": "1",
+                }
+            )
+            if os.name == "nt":  # pragma: no cover - Windows branch
+                env["LOCALAPPDATA"] = str(home / "AppData" / "Local")
+                env["APPDATA"] = str(home / "AppData" / "Roaming")
+            env.pop("LUA_INIT", None)
+            env.pop("VIMINIT", None)
+            command = "io.stdout:write('nvim-forge.isolated/v1\\n');io.stdout:flush()"
+            result = self._run(
+                [
+                    "--headless",
+                    "--clean",
+                    "-u",
+                    "NONE",
+                    "-i",
+                    "NONE",
+                    "--cmd",
+                    "set noswapfile",
+                    "-c",
+                    f"lua {command}",
+                    "-c",
+                    "qa!",
+                ],
+                cwd=sandbox,
+                env=env,
+                timeout=timeout,
+            )
+            return result
+        finally:
+            shutil.rmtree(sandbox, ignore_errors=True)
 
     def compatibility(self) -> tuple[bool, str | None]:
         raw = self.version()
@@ -187,7 +261,18 @@ class NeovimAdapter(Adapter):
 
     def probe(self, *, env: Mapping[str, str] | None = None) -> NeovimProbe:
         result = self._run(
-            ["--headless", "-u", "NONE", "-i", "NONE", "-c", f"lua {PROBE_LUA}", "-c", "qa!"],
+            [
+                "--headless",
+                "--clean",
+                "-u",
+                "NONE",
+                "-i",
+                "NONE",
+                "-c",
+                f"lua {PROBE_LUA}",
+                "-c",
+                "qa!",
+            ],
             env=env,
             timeout=30,
         )
@@ -298,7 +383,18 @@ class NeovimAdapter(Adapter):
             "io.stdout:write('OK');io.stdout:flush()"
         )
         return self._run(
-            ["--headless", "-u", "NONE", "-i", "NONE", "-c", f"lua {script}", "-c", "qa!"],
+            [
+                "--headless",
+                "--clean",
+                "-u",
+                "NONE",
+                "-i",
+                "NONE",
+                "-c",
+                f"lua {script}",
+                "-c",
+                "qa!",
+            ],
             env=env,
             timeout=60,
         )
@@ -313,7 +409,18 @@ class NeovimAdapter(Adapter):
         """Attempt to load a native module inside headless Neovim and classify failures."""
         lua = LOADLIB_LUA_TEMPLATE.format(path=json.dumps(module_path), symbol=json.dumps(symbol))
         result = self._run(
-            ["--headless", "-u", "NONE", "-i", "NONE", "-c", f"lua {lua}", "-c", "qa!"],
+            [
+                "--headless",
+                "--clean",
+                "-u",
+                "NONE",
+                "-i",
+                "NONE",
+                "-c",
+                f"lua {lua}",
+                "-c",
+                "qa!",
+            ],
             env=env,
             timeout=30,
         )

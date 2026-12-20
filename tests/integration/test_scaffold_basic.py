@@ -20,6 +20,7 @@ from nvim_forge.adapters import (
     NvimMcpAdapter,
     minimal_env,
 )
+from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -146,7 +147,8 @@ def test_new_default_generates_verified_basic_project(
     assert Path(result.data["target"]) == target
     assert result.data["mcp"]["enabled"] is True
     assert result.data["mcp"]["installed"] is True
-    assert result.data["mcp"]["skills"] == {".agents/skills": 33, ".claude/skills": 33}
+    assert set(result.data["mcp"]["skills"]) == {".agents/skills", ".claude/skills"}
+    assert all(count > 0 for count in result.data["mcp"]["skills"].values())
     assert "trust" in (result.data["mcp"]["pending_client_confirmation"] or "")
     assert result.data["git"]["initialized"] is True
     assert (target / ".git").is_dir()
@@ -180,8 +182,10 @@ def test_new_default_generates_verified_basic_project(
     assert codex_config["mcp_servers"]["nvim"]["args"] == ["--connect", "auto"]
     agents_hashes = expected_skill_hashes(target / ".agents/skills")
     claude_hashes = expected_skill_hashes(target / ".claude/skills")
-    assert len(agents_hashes) == 33
+    assert agents_hashes
     assert agents_hashes == claude_hashes
+    for name in EXPECTED_SKILLS:
+        assert f"{name}/SKILL.md" in agents_hashes
     assert "nvim-plugin-dev/references/mini-test.md" in agents_hashes
 
     # Real smoke test from an outside cwd with isolated HOME (no user config).
@@ -321,11 +325,12 @@ def test_no_mcp_generation_then_init_fills_mcp(tmp_path: Path, tool_paths: dict[
     assert filled.ok, filled.message
     assert filled.data is not None
     assert filled.data["mcp"]["installed"] is True
-    assert filled.data["mcp"]["skills"] == {".agents/skills": 33, ".claude/skills": 33}
+    assert set(filled.data["mcp"]["skills"]) == {".agents/skills", ".claude/skills"}
+    assert all(count > 0 for count in filled.data["mcp"]["skills"].values())
     assert (target / ".mcp.json").is_file()
     assert (target / ".codex" / "config.toml").is_file()
-    assert len(expected_skill_hashes(target / ".agents/skills")) == 33
-    assert len(expected_skill_hashes(target / ".claude/skills")) == 33
+    assert expected_skill_hashes(target / ".agents/skills")
+    assert expected_skill_hashes(target / ".claude/skills")
     for rel, digest in template_hashes_before.items():
         assert hashlib.sha256((target / rel).read_bytes()).hexdigest() == digest, rel
     statuses = {item["path"]: item["status"] for item in filled.data["files"]}
@@ -467,8 +472,8 @@ def test_init_existing_project_preserves_business_and_merges_configs(
     codex_data = tomllib.loads(codex_text)
     assert codex_data["mcp_servers"]["other"]["command"] == "other-server"
     assert codex_data["mcp_servers"]["nvim"]["command"] == "nvim-mcp"
-    assert len(expected_skill_hashes(project / ".agents/skills")) == 33
-    assert len(expected_skill_hashes(project / ".claude/skills")) == 33
+    assert expected_skill_hashes(project / ".agents/skills")
+    assert expected_skill_hashes(project / ".claude/skills")
     assert third_party.is_file()
 
     before = _snapshot(project)
@@ -485,15 +490,13 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
     project = tmp_path / "conflict.nvim"
     project.mkdir()
     (project / "AGENTS.md").write_text("# custom agents\n", encoding="utf-8")
-    before = _snapshot(project)
-    with pytest.raises(ScaffoldConflictError) as excinfo:
-        run_init(config, path=project)
-    conflicts = excinfo.value.details["conflicts"]
-    assert any(c["path"] == "AGENTS.md" and c["kind"] == "file_conflict" for c in conflicts)
-    assert _snapshot(project) == before
-    with pytest.raises(ScaffoldConflictError):
-        run_init(config, path=project, dry_run=True)
-    assert _snapshot(project) == before
+    preserved = run_init(config, path=project)
+    assert preserved.ok, preserved.message
+    assert preserved.data is not None
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == "# custom agents\n"
+    assert any(item["path"] == "AGENTS.md" for item in preserved.data["migration_differences"])
+    assert (project / "CLAUDE.md").is_file()
+    assert run_init(config, path=project, dry_run=True).ok
 
     config_project = tmp_path / "cfgconflict.nvim"
     config_project.mkdir()
@@ -547,20 +550,17 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
     rule_file = scenario_project / ".agents" / "rules" / "interactive-testing.md"
     scenario_file.write_text("# custom scenario\n", encoding="utf-8")
     rule_file.write_text("# custom interactive rule\n", encoding="utf-8")
-    before_scenario = _snapshot(scenario_project)
-    with pytest.raises(ScaffoldConflictError) as excinfo5:
-        run_init(config, path=scenario_project)
-    conflicts5 = excinfo5.value.details["conflicts"]
-    assert any(
-        c["path"] == "tests/scenarios/panel.md" and c["kind"] == "file_conflict" for c in conflicts5
-    )
-    assert any(
-        c["path"] == ".agents/rules/interactive-testing.md" and c["kind"] == "file_conflict"
-        for c in conflicts5
-    )
+    preserved_scenario = run_init(config, path=scenario_project)
+    assert preserved_scenario.ok, preserved_scenario.message
+    assert preserved_scenario.data is not None
+    diff_paths = {item["path"] for item in preserved_scenario.data["migration_differences"]}
+    assert {"tests/scenarios/panel.md", ".agents/rules/interactive-testing.md"} <= diff_paths
     assert scenario_file.read_text(encoding="utf-8") == "# custom scenario\n"
     assert rule_file.read_text(encoding="utf-8") == "# custom interactive rule\n"
-    assert _snapshot(scenario_project) == before_scenario
+    after_scenario = _snapshot(scenario_project)
+    again_scenario = run_init(config, path=scenario_project)
+    assert again_scenario.ok, again_scenario.message
+    assert _snapshot(scenario_project) == after_scenario
 
 
 def test_init_rolls_back_when_second_skill_dir_install_fails(

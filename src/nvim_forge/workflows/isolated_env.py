@@ -11,9 +11,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nvim_forge.adapters.neovim import NeovimAdapter
 from nvim_forge.adapters.runner import minimal_env
 from nvim_forge.config import AppConfig
-from nvim_forge.errors import UsageError
+from nvim_forge.errors import EnvironmentProblemError, UsageError
 
 PROFILE_DIRS = {"5.1", "5.2", "5.3", "5.4", "5.5", "jit", "jit52"}
 DEP_GROUP_DIRS = {"test_dependencies", "build_dependencies"}
@@ -31,76 +32,69 @@ def _project_package_name(project_root: Path) -> str | None:
     return package if isinstance(package, str) else None
 
 
+def _scan_single_entry(
+    entry: Path, package: str | None, lua_patterns: list[str], c_patterns: list[str]
+) -> None:
+    if not entry.is_dir():
+        return
+    if package and f"-{package}@" in entry.name:
+        return
+    src = entry / "src"
+    if src.is_dir():
+        lua_patterns.append(f"{src}/?.lua")
+        lua_patterns.append(f"{src}/?/init.lua")
+    lib = entry / "lib"
+    if lib.is_dir():
+        c_patterns.append(f"{lib}/?.so")
+        c_patterns.append(f"{lib}/?.dll")
+
+
 def _scan_entries(
     base: Path, package: str | None, lua_patterns: list[str], c_patterns: list[str]
 ) -> None:
     if not base.is_dir():
         return
     for entry in sorted(base.iterdir()):
-        if not entry.is_dir():
-            continue
-        if package and f"-{package}@" in entry.name:
-            continue
-        src = entry / "src"
-        if src.is_dir():
-            lua_patterns.append(f"{src}/?.lua")
-            lua_patterns.append(f"{src}/?/init.lua")
-        lib = entry / "lib"
-        if lib.is_dir():
-            c_patterns.append(f"{lib}/?.so")
-            c_patterns.append(f"{lib}/?.dll")
+        _scan_single_entry(entry, package, lua_patterns, c_patterns)
 
 
 def discover_lux_paths(
     project_root: Path,
     *,
+    lua_version: str = "5.1",
     include_test_deps: bool = True,
     include_build_deps: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Return Lua/C search patterns for packages installed in the project's Lux tree.
+    """Return Lua/C search patterns for the target Lux profile only.
 
-    The project's own copy inside `.lux` is skipped so edits in the source tree
-    are never shadowed by a stale installed snapshot.
+    Only ``.lux/<lua_version>`` is inspected. Test dependencies are included
+    only for mini.test modes; build dependencies and the project's own installed
+    snapshot are always excluded. ``include_build_deps`` is retained for
+    backwards compatibility and intentionally ignored.
     """
-    lux_root = project_root / ".lux"
-    if not lux_root.is_dir():
+    _ = include_build_deps
+    if lua_version not in PROFILE_DIRS:
+        return [], []
+    profile_dir = project_root / ".lux" / lua_version
+    if not profile_dir.is_dir():
         return [], []
     package = _project_package_name(project_root)
     lua_patterns: list[str] = []
     c_patterns: list[str] = []
-    for profile in sorted(lux_root.iterdir()):
-        if not profile.is_dir() or profile.name not in PROFILE_DIRS:
-            continue
-        for entry in sorted(profile.iterdir()):
-            if entry.is_dir() and entry.name not in DEP_GROUP_DIRS:
-                if package and f"-{package}@" in entry.name:
-                    continue
-                src = entry / "src"
-                if src.is_dir():
-                    lua_patterns.append(f"{src}/?.lua")
-                    lua_patterns.append(f"{src}/?/init.lua")
-                lib = entry / "lib"
-                if lib.is_dir():
-                    c_patterns.append(f"{lib}/?.so")
-                    c_patterns.append(f"{lib}/?.dll")
-        groups: list[tuple[str, bool]] = [("test_dependencies", include_test_deps)]
-        if include_build_deps:
-            groups.append(("build_dependencies", True))
-        for group_name, enabled in groups:
-            if not enabled:
-                continue
-            group_dir = profile / group_name
-            if not group_dir.is_dir():
-                continue
-            for child in sorted(group_dir.iterdir()):
-                if not child.is_dir():
-                    continue
-                if child.name in PROFILE_DIRS:
-                    _scan_entries(child, package, lua_patterns, c_patterns)
-                else:
-                    _scan_entries(group_dir, package, lua_patterns, c_patterns)
-                    break
-    # Deduplicate preserving order
+    for entry in sorted(profile_dir.iterdir()):
+        if entry.is_dir() and entry.name not in DEP_GROUP_DIRS:
+            _scan_single_entry(entry, package, lua_patterns, c_patterns)
+    if include_test_deps:
+        group_dir = profile_dir / "test_dependencies"
+        if group_dir.is_dir():
+            nested = group_dir / lua_version
+            if nested.is_dir():
+                _scan_entries(nested, package, lua_patterns, c_patterns)
+            else:
+                for child in sorted(group_dir.iterdir()):
+                    if child.is_dir() and child.name not in PROFILE_DIRS:
+                        _scan_entries(group_dir, package, lua_patterns, c_patterns)
+                        break
     unique_lua = list(dict.fromkeys(lua_patterns))
     unique_c = list(dict.fromkeys(c_patterns))
     return unique_lua, unique_c
@@ -166,6 +160,8 @@ def create_isolated_env(
     else:
         rpc_address = str(runtime_dir / "nvim.sock")
     env = minimal_env(base_env)
+    if not include_test_deps:
+        env["NVIM_FORGE_RUNTIME_ONLY"] = "1"
     env.update(
         {
             "HOME": str(home),
@@ -227,3 +223,38 @@ def resolve_project_root(config: AppConfig) -> Path:
         return find_project_root(config.cwd)
     except ValueError as exc:
         raise UsageError(str(exc), hint="Run this command from the plugin project root.") from exc
+
+
+def nvim_isolation_error(adapter: NeovimAdapter, result: object) -> EnvironmentProblemError:
+    summary = getattr(result, "summary", lambda: "isolated startup failed")()
+    return EnvironmentProblemError(
+        f"nvim failed to start in an isolated HOME/XDG environment: {summary}",
+        code="nvim_isolated_failed",
+        hint=(
+            "The launcher may depend on your real HOME. Set NVIM_FORGE_NVIM to the real "
+            "Neovim binary (for example the path printed by `nvim --headless -c "
+            '"lua io.stdout:write(vim.v.progpath)" -c qa!`) and retry.'
+        ),
+        details={"nvim": adapter.executable, "isolated": True},
+    )
+
+
+def require_isolated_nvim(config: AppConfig, *, role: str) -> NeovimAdapter:
+    """Resolve nvim and prove it can start in an isolated sandbox before use."""
+    if not config.tools.nvim:
+        raise EnvironmentProblemError(
+            f"nvim is required for {role}",
+            code="nvim_missing",
+            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
+        )
+    adapter = NeovimAdapter(config.tools.nvim, env=minimal_env(config.env))
+    if not adapter.is_available():
+        raise EnvironmentProblemError(
+            f"nvim executable not found for {role}",
+            code="nvim_missing",
+            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
+        )
+    probe = adapter.probe_isolated(base_env=config.env)
+    if not probe.ok:
+        raise nvim_isolation_error(adapter, probe)
+    return adapter

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fail the CI gate when a required JUnit run has failures, errors, skips or no tests."""
+"""Fail the CI gate when a required JUnit run has failures, errors, skips or no tests.
+
+Any skipped test case in a required run fails the gate, so narrowing a matrix or
+silently skipping a required scenario cannot turn CI green.
+"""
 
 from __future__ import annotations
 

@@ -151,11 +151,12 @@ def _inspect_skills_dir(
     directory = root / relative
     if not directory.is_dir():
         return {"path": relative, "status": "missing", "complete": False, "method": "none"}
+    static = NvimMcpAdapter.static_check_skills_dir(directory)
     if nvim_mcp_skills_supported:
         plan = adapter.inspect_skills_dir(directory)
         if plan.conflicts:
             status = "conflict"
-        elif plan.creates:
+        elif plan.creates or not static["complete"]:
             status = "incomplete"
         elif plan.complete:
             status = "complete"
@@ -164,12 +165,12 @@ def _inspect_skills_dir(
         return {
             "path": relative,
             "status": status,
-            "complete": plan.complete,
+            "complete": status == "complete",
             "method": "nvim-mcp-dry-run",
             "missing_files": list(plan.creates),
             "conflicts": list(plan.conflicts),
+            "missing_resources": static["missing_resources"],
         }
-    static = NvimMcpAdapter.static_check_skills_dir(directory)
     return {
         "path": relative,
         "status": "complete" if static["complete"] else "incomplete",
@@ -177,6 +178,7 @@ def _inspect_skills_dir(
         "method": "static",
         "missing_skills": static["missing_skills"],
         "missing_skill_md": static["missing_skill_md"],
+        "missing_resources": static["missing_resources"],
     }
 
 
@@ -233,6 +235,15 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
             "path": None,
             "version": None,
             "compatible": False,
+            "discoverable": False,
+            "version_compatible": False,
+            "isolated_ok": False,
+            "isolated_startup": {
+                "status": "skipped",
+                "ok": False,
+                "returncode": None,
+                "reason": "nvim executable was not found",
+            },
             "advice": "Install Neovim >= 0.10 and ensure `nvim` is on PATH or set NVIM_FORGE_NVIM.",
         }
         diag("error", "nvim_missing", nvim_info["advice"])
@@ -240,19 +251,56 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         probe = nvim_adapter.probe(env=probe_env)
         resolved = runner.resolve(config.tools.nvim or "nvim", env=probe_env)
         compatible = probe.compatible and probe.version_tuple is not None
+        isolated_result = nvim_adapter.probe_isolated(base_env=config.env)
+        isolated_reason: str | None = None
+        if not isolated_result.ok:
+            detail = (isolated_result.stderr or isolated_result.stdout).strip()
+            isolated_reason = detail[:500] if detail else isolated_result.summary()
+        isolated_info = {
+            "status": "ok" if isolated_result.ok else "failed",
+            "ok": isolated_result.ok,
+            "returncode": isolated_result.returncode,
+            "reason": isolated_reason,
+        }
+        status = (
+            "ok"
+            if compatible and isolated_result.ok
+            else ("incompatible" if not compatible else "isolated_failed")
+        )
+        advice: str | None
+        if not compatible:
+            advice = (
+                "; ".join(probe.issues)
+                or "Use Neovim >= 0.10 with LuaJIT for Neovim plugin development."
+            )
+        elif not isolated_result.ok:
+            advice = (
+                "nvim starts with your real HOME but failed in an isolated HOME/XDG sandbox; "
+                "set NVIM_FORGE_NVIM to the real Neovim binary instead of a launcher shim "
+                f"(reason: {isolated_reason})"
+            )
+        else:
+            advice = None
         nvim_info = {
             "name": "nvim",
             "required": True,
-            "status": "ok" if compatible else "incompatible",
+            "status": status,
             "path": resolved,
+            "discoverable": True,
+            "version_compatible": compatible,
+            "isolated_ok": isolated_result.ok,
+            "isolated_startup": isolated_info,
             **probe.to_dict(),
-            "advice": None
-            if compatible
-            else "; ".join(probe.issues)
-            or "Use Neovim >= 0.10 with LuaJIT for Neovim plugin development.",
+            "advice": advice,
         }
         if not compatible:
             diag("error", "nvim_incompatible", f"nvim incompatible: {nvim_info['advice']}")
+        elif not isolated_result.ok:
+            diag(
+                "error",
+                "nvim_isolated_failed",
+                f"nvim failed isolated startup: {isolated_reason or isolated_result.summary()}",
+            )
 
     lx_adapter = LuxAdapter(config.tools.lx, runner=runner, env=probe_env)
     lx_info: dict[str, Any]

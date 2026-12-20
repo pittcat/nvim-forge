@@ -88,21 +88,28 @@ HOME/XDG/temp/RPC sandbox and never read user Neovim config):
 
 ```bash
 uv run nvim-forge dev [--headless] [--keep-env]
-uv run nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
+uv run nvim-forge sync [--lua-version 5.1] [--json]
+uv run nvim-forge test [--suite smoke|unit|integration|ui|all] [--json] [--keep-artifacts]
 uv run nvim-forge verify [--manager lazy|vim-plug|all] [--source local|git|remote]
   [--lazy-path DIR] [--plug-path FILE] [--morph-path DIR]
   [--repo HTTPS_URL --commit 40HEX] [--timeout SECONDS] [--json]
 uv run nvim-forge check [--json]
 uv run nvim-forge fmt [--check]
 uv run nvim-forge docs [--check]
-uv run nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+uv run nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--release] [--json]
 uv run nvim-forge publish [--dry-run] [--target git|luarocks|all] [--json]
 ```
 
-- `test` runs the generated project's native `scripts/test.lua` (mini.test,
-  pinned as a Lux Git test dependency), writes `nvim-forge.test/v1` JSON
-  reports, exits 4 on failures/timeouts/empty reports, and kills child process
-  trees on timeout.
+- `sync` runs Lux against the project manifest, creates/updates `lux.lock` and
+  the target `.lux/<lua-version>` tree (default `5.1`), rejects symlinked
+  lock/tree paths, and reports lock change/install state plus the next step.
+  `new`/`init` never sync implicitly; they print the native `lx sync` hint.
+- `test --suite smoke` runs `tests/smoke.lua` directly in runtime-only isolated
+  mode and requires the explicit `smoke: ok` marker (`nvim-forge.smoke/v1`
+  data). Full suites (`unit|integration|ui|all`) run mini.test (pinned as a Lux
+  Git test dependency), write `nvim-forge.test/v1` JSON reports, exit 4 on
+  failures/timeouts/empty reports, and kill child process trees on timeout.
+  `--suite all` remains the original mini.test set (smoke is separate).
 - `verify` runs the generated project's native `scripts/verify.lua` through
   real `lazy.nvim`/`vim-plug` installations in isolated HOME/XDG/manager roots.
   It verifies local working tree, committed Git HEAD or an explicit trusted
@@ -121,10 +128,20 @@ uv run nvim-forge publish [--dry-run] [--target git|luarocks|all] [--json]
   source archive, and writes `dist/` plus `dist/manifest.json` with name,
   version, SHA-256 and purpose. Optional stages (`--sync`, `--tests`,
   `--check`, `--verify-install`) are explicit; existing differing artifacts need
-  `--force`.
+  `--force`. `build --sync` can create a missing lock before lock validation;
+  ordinary build never syncs or downloads. Strict `build --release` requires a
+  clean tagged commit and `--lua-version 5.1`, builds from a tracked commit
+  snapshot, runs sync/check/smoke/all/rockspec there, verifies both plugin
+  managers from Git (`NVIM_FORGE_LAZY_PATH`, `NVIM_FORGE_PLUG_PATH`, optional
+  `NVIM_FORGE_MORPH_PATH`), rechecks the tag before writing, and records
+  source/tag/commit/lock/verification evidence in `dist/manifest.json`.
 - `publish` is dry-run by default and performs no network or file side effects;
-  `--execute` requires `--confirm`, and real uploads are intentionally disabled
-  in this release (see [docs/release.md](docs/release.md)).
+  it reports `ready` and `blocking_reasons` after rechecking local tag/HEAD,
+  `lux.lock`, artifact hashes and strict-build verification evidence. Ordinary
+  or legacy manifests, missing artifacts and `OWNER` placeholders are
+  previewable but never ready. `--execute` requires `--confirm`, and real
+  uploads are intentionally disabled in this release (see
+  [docs/release.md](docs/release.md)).
 - Every workflow has a native equivalent documented in the generated
   `README.md` and `.agents/rules/` (see [docs/testing.md](docs/testing.md)).
 - Test architecture decision: [ADR-003](docs/adr/ADR-003-mini-test-dependency.md).
@@ -160,12 +177,13 @@ nvim-forge templates [--json]
 nvim-forge doctor [--json]
 nvim-forge bootstrap [--dry-run] [--json]
 nvim-forge dev [--headless] [--keep-env]
-nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]
+nvim-forge sync [--lua-version 5.1] [--json]
+nvim-forge test [--suite smoke|unit|integration|ui|all] [--json] [--keep-artifacts]
 nvim-forge verify [--manager lazy|vim-plug|all] [--source local|git|remote] [--lazy-path DIR] [--plug-path FILE] [--morph-path DIR] [--repo URL --commit SHA] [--timeout SECONDS] [--json]
 nvim-forge check [--json]
 nvim-forge fmt [--check]
 nvim-forge docs [--check]
-nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--release] [--json]
 nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]
 nvim-forge skill list|show|install|uninstall|export ...
 ```
@@ -193,14 +211,16 @@ Diagnostics and human error summaries always go to stderr.
 - Release runbook, LuaRocks/Git distribution, CI matrix and offline notes: [docs/release.md](docs/release.md)
 - Two dependency-management tracks (uv for the CLI, Lux for generated Lua projects): [docs/development/dependencies.md](docs/development/dependencies.md)
 - Platform/CI compatibility matrix: [docs/compatibility/platforms.md](docs/compatibility/platforms.md)
+- Reproducible plugin workflows acceptance report: `reports/REPRODUCIBLE_WORKFLOWS_REPORT.md`
 - Third-party licenses and attribution: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 Local release artifacts are produced with `uv build`,
 `uv run nvim-forge skill export --output dist/nvim-forge-skill-0.1.0.zip`,
-and (inside a tagged plugin project) `nvim-forge build`. CI is defined in
-`.github/workflows/ci.yml` and manual release preparation in
-`.github/workflows/release.yml`; GitHub Actions execution is not performed by
-local development.
+and (inside a tagged plugin project) `nvim-forge build --release`. CI is defined
+in `.github/workflows/ci.yml` (Linux minimum/stable matrix, Linux-only MCP build
+artifact, plus native macOS and Windows no-MCP platform smoke jobs) and manual
+release preparation in `.github/workflows/release.yml`; GitHub Actions
+execution is not performed by local development.
 
 ## Development docs
 

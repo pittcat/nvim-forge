@@ -20,9 +20,11 @@ from nvim_forge.errors import (
 from nvim_forge.result import DiagnosticLevel, Result
 from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
 
-SUITES = ("unit", "integration", "ui", "all")
+SUITES = ("unit", "integration", "ui", "all", "smoke")
 DEFAULT_TIMEOUT = 300.0
 REPORT_PROTOCOL = "nvim-forge.test/v1"
+SMOKE_PROTOCOL = "nvim-forge.smoke/v1"
+SMOKE_MARKER = "smoke: ok"
 
 
 def _project_root(config: AppConfig) -> Path:
@@ -152,6 +154,209 @@ def _normalize_cases(raw_cases: list[Any]) -> tuple[list[dict[str, Any]], dict[s
     return cases, counts
 
 
+def _smoke_failure(
+    *,
+    suite: str,
+    state: str,
+    exit_code: int,
+    duration_ms: int,
+    code: str,
+    detail: str,
+    marker_seen: bool,
+    artifacts: dict[str, Any],
+    returncode: int,
+) -> Result[dict[str, Any]]:
+    result: Result[dict[str, Any]] = Result(data={}, exit_code=exit_code)
+    result.add_diagnostic("error", code, detail[:4000])
+    result.data = {
+        "schema": SMOKE_PROTOCOL,
+        "protocol": SMOKE_PROTOCOL,
+        "suite": suite,
+        "runner": "smoke",
+        "state": state,
+        "exit_code": exit_code,
+        "native_exit_code": returncode,
+        "duration_ms": duration_ms,
+        "marker": SMOKE_MARKER,
+        "marker_seen": marker_seen,
+        "artifacts": artifacts,
+    }
+    result.message = f"test [{suite}]: {state} ({detail.splitlines()[0][:240]})"
+    return result
+
+
+def _run_smoke_suite(
+    config: AppConfig,
+    *,
+    root: Path,
+    keep_artifacts: bool,
+    timeout: float | None,
+) -> Result[dict[str, Any]]:
+    smoke_entry = root / "tests" / "smoke.lua"
+    minimal_init = root / "tests" / "minimal_init.lua"
+    if not smoke_entry.is_file():
+        raise EnvironmentProblemError(
+            "tests/smoke.lua is missing in this project",
+            code="smoke_entry_missing",
+            hint="Run `nvim-forge init` or restore tests/smoke.lua.",
+        )
+    if not minimal_init.is_file():
+        raise EnvironmentProblemError(
+            "tests/minimal_init.lua is missing in this project",
+            code="minimal_init_missing",
+            hint="Run `nvim-forge init` or restore tests/minimal_init.lua.",
+        )
+    effective_timeout = _parse_timeout(config, timeout)
+    nvim = config.tools.nvim
+    if not nvim:
+        raise EnvironmentProblemError(
+            "nvim is required to run tests",
+            code="nvim_missing",
+            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
+        )
+    runner = CommandRunner()
+    if runner.resolve(nvim, env=minimal_env(config.env)) is None:
+        raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
+    isolated = create_isolated_env(
+        root,
+        base_env=config.env,
+        keep=keep_artifacts,
+        include_test_deps=False,
+    )
+    artifacts_dir = isolated.root / "artifacts"
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    log_path = artifacts_dir / "test.log"
+    argv = [
+        nvim,
+        "--headless",
+        "--clean",
+        "-u",
+        str(minimal_init),
+        "-l",
+        str(smoke_entry),
+    ]
+    started = time.monotonic()
+    try:
+        run = runner.run(argv, cwd=root, env=isolated.env, timeout=effective_timeout)
+        duration = time.monotonic() - started
+        duration_ms = round(duration * 1000)
+        log_text = (
+            f"argv: {json.dumps(argv)}\n"
+            f"suite: smoke\n"
+            f"returncode: {run.returncode}\n"
+            f"timed_out: {run.timed_out}\n"
+            f"duration_seconds: {run.duration_seconds:.3f}\n"
+            f"--- stdout ---\n{run.stdout}\n"
+            f"--- stderr ---\n{run.stderr}\n"
+        )
+        log_path.write_text(log_text, encoding="utf-8")
+        artifacts = {
+            "kept": keep_artifacts,
+            "dir": str(artifacts_dir) if keep_artifacts else None,
+            "report": None,
+            "log": str(log_path) if keep_artifacts else None,
+        }
+        combined = run.stdout + "\n" + run.stderr
+        marker_seen = SMOKE_MARKER in run.stdout
+        if run.timed_out:
+            return _smoke_failure(
+                suite="smoke",
+                state="timeout",
+                exit_code=EXIT_TEST,
+                duration_ms=duration_ms,
+                code="test_timeout",
+                detail=f"smoke timed out after {effective_timeout}s; child process tree was killed",
+                marker_seen=marker_seen,
+                artifacts=artifacts,
+                returncode=run.returncode,
+            )
+        lowered = combined.lower()
+        missing_runtime = (
+            "morph.nvim is required" in lowered
+            or "module 'morph' not found" in lowered
+            or "module 'morph' not found" in combined
+            or ("module '" in lowered and "not found" in lowered)
+            or "nvim-forge: target profile" in lowered
+            or "no dependencies installed for profile" in lowered
+        )
+        if run.returncode == EXIT_ENVIRONMENT or (run.returncode != 0 and missing_runtime):
+            hint = (
+                "run `lx sync --lua-version 5.1` to install runtime dependencies "
+                "(for tui this includes pinned morph.nvim v0.2.4)"
+            )
+            detail = (run.stderr or run.stdout or run.summary()).strip()[:2000]
+            return _smoke_failure(
+                suite="smoke",
+                state="environment_error",
+                exit_code=EXIT_ENVIRONMENT,
+                duration_ms=duration_ms,
+                code="test_environment_error",
+                detail=f"{detail} ({hint})",
+                marker_seen=marker_seen,
+                artifacts=artifacts,
+                returncode=run.returncode,
+            )
+        if run.returncode == EXIT_USAGE or run.returncode == 2:
+            return _smoke_failure(
+                suite="smoke",
+                state="usage_error",
+                exit_code=EXIT_USAGE,
+                duration_ms=duration_ms,
+                code="test_usage_error",
+                detail=run.summary(),
+                marker_seen=marker_seen,
+                artifacts=artifacts,
+                returncode=run.returncode,
+            )
+        if run.returncode != 0:
+            detail = (run.stderr or run.stdout or run.summary()).strip() or run.summary()
+            return _smoke_failure(
+                suite="smoke",
+                state="failed",
+                exit_code=EXIT_TEST,
+                duration_ms=duration_ms,
+                code="smoke_failed",
+                detail=detail,
+                marker_seen=marker_seen,
+                artifacts=artifacts,
+                returncode=run.returncode,
+            )
+        if not marker_seen:
+            return _smoke_failure(
+                suite="smoke",
+                state="failed",
+                exit_code=EXIT_TEST,
+                duration_ms=duration_ms,
+                code="smoke_marker_missing",
+                detail=(
+                    "smoke exited 0 without the explicit completion marker "
+                    f"{SMOKE_MARKER!r}; not counted as pass"
+                ),
+                marker_seen=marker_seen,
+                artifacts=artifacts,
+                returncode=run.returncode,
+            )
+        return Result(
+            data={
+                "schema": SMOKE_PROTOCOL,
+                "protocol": SMOKE_PROTOCOL,
+                "suite": "smoke",
+                "runner": "smoke",
+                "state": "passed",
+                "exit_code": EXIT_OK,
+                "native_exit_code": run.returncode,
+                "duration_ms": duration_ms,
+                "marker": SMOKE_MARKER,
+                "marker_seen": True,
+                "artifacts": artifacts,
+            },
+            exit_code=EXIT_OK,
+            message=f"test [smoke]: passed ({duration_ms} ms)",
+        )
+    finally:
+        isolated.cleanup()
+
+
 def run_test(
     config: AppConfig,
     *,
@@ -172,6 +377,13 @@ def run_test(
             code="nvim_missing",
             hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
         )
+    if suite == "smoke":
+        return _run_smoke_suite(
+            config,
+            root=root,
+            keep_artifacts=keep_artifacts,
+            timeout=timeout,
+        )
     test_entry = root / "scripts" / "test.lua"
     minimal_init = root / "tests" / "minimal_init.lua"
     if not test_entry.is_file():
@@ -187,8 +399,15 @@ def run_test(
             hint="Run `nvim-forge init` or restore tests/minimal_init.lua.",
         )
     effective_timeout = _parse_timeout(config, timeout)
+    nvim = config.tools.nvim
+    if not nvim:
+        raise EnvironmentProblemError(
+            "nvim is required to run tests",
+            code="nvim_missing",
+            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
+        )
     runner = CommandRunner()
-    if runner.resolve(config.tools.nvim, env=minimal_env(config.env)) is None:
+    if runner.resolve(nvim, env=minimal_env(config.env)) is None:
         raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
 
     isolated = create_isolated_env(root, base_env=config.env, keep=keep_artifacts)
@@ -197,8 +416,9 @@ def run_test(
     report_path = artifacts_dir / "runner-report.json"
     log_path = artifacts_dir / "test.log"
     argv = [
-        config.tools.nvim,
+        nvim,
         "--headless",
+        "--clean",
         "-u",
         str(minimal_init),
         "-l",

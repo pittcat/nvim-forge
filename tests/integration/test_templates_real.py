@@ -185,8 +185,8 @@ def _verify_contract(
         assert claude_cfg["mcpServers"]["nvim"]["command"] == "nvim-mcp"
         codex_cfg = (project / ".codex" / "config.toml").read_text(encoding="utf-8")
         assert 'command = "nvim-mcp"' in codex_cfg
-        assert len(expected_skill_hashes(project / ".agents/skills")) == 33
-        assert len(expected_skill_hashes(project / ".claude/skills")) == 33
+        assert expected_skill_hashes(project / ".agents/skills")
+        assert expected_skill_hashes(project / ".claude/skills")
         assert expected_skill_hashes(project / ".agents/skills") == expected_skill_hashes(
             project / ".claude/skills"
         )
@@ -963,14 +963,16 @@ def test_init_restores_missing_verify_scripts_and_never_overwrites_readme(
     assert (project / "scripts" / "verify" / "feature.lua").is_file()
     assert (project / "README.md").read_bytes() == readme_before
 
-    # A modified README is a conflict: init reports the path and writes nothing.
+    # A modified README is preserved and reported; missing files are still filled.
     (project / "README.md").write_text("# custom local readme\n", encoding="utf-8")
     (project / "scripts" / "verify" / "managers.lua").unlink()
-    from nvim_forge.errors import ScaffoldConflictError
-
-    with pytest.raises(ScaffoldConflictError) as excinfo:
-        run_init(config, path=project, no_mcp=True)
-    conflicts = excinfo.value.details.get("conflicts", [])
-    assert any(item["path"] == "README.md" for item in conflicts)
-    assert not (project / "scripts" / "verify" / "managers.lua").exists()
+    preserved = run_init(config, path=project, no_mcp=True)
+    assert preserved.ok, preserved.message
+    assert preserved.data is not None
+    assert (project / "scripts" / "verify" / "managers.lua").is_file()
     assert (project / "README.md").read_text(encoding="utf-8") == "# custom local readme\n"
+    assert any(item["path"] == "README.md" for item in preserved.data["migration_differences"])
+    after = _tree_hashes(project)
+    repeated = run_init(config, path=project, no_mcp=True)
+    assert repeated.ok, repeated.message
+    assert _tree_hashes(project) == after

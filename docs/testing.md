@@ -18,16 +18,30 @@ without Python, uv or nvim-forge.
   sandbox overrides. Secrets (tokens/keys), `LUA_INIT`, `VIMINIT` and user
   config are not inherited. `NVIM_FORGE_UPDATE_SCREENSHOTS` is the only
   test-specific passthrough.
-- `LUA_PATH`/`LUA_CPATH` are built from the project's `.lux/` tree (runtime
-  and test dependencies, skipping the `.lux` snapshot of the project itself).
-- Neovim runs with `-u tests/minimal_init.lua -i NONE`, fixed cwd = project
-  root, and no user `init.lua`; no global LuaRocks or user installs are used.
+- `LUA_PATH`/`LUA_CPATH` are built only from the target `.lux/<profile>` tree
+  (default `.lux/5.1`): runtime dependencies plus
+  `test_dependencies/<profile>` for mini.test suites, always skipping the
+  project's own `.lux` snapshot and `build_dependencies`. Dev and smoke modes
+  expose runtime dependencies only (`NVIM_FORGE_RUNTIME_ONLY=1`).
+- Neovim runs with `--clean -u tests/minimal_init.lua -i NONE`, fixed cwd =
+  project root, and no user `init.lua`; no global LuaRocks or user installs are
+  used. `tests/minimal_init.lua` sets `noloadplugins`, restricts `runtimepath`
+  to the project plus `$VIMRUNTIME`, empties `packpath`, restricts Lua search
+  paths (dropping user HOME entries), and sources project `plugin/*.lua`
+  exactly once.
+- `nvim-forge sync` (and native `lx sync --lua-version 5.1`) is the explicit
+  dependency preparation step; generated project `new`/`init` only print the
+  next-step hint. `scripts/lib/dependencies.lua` is the shared native path
+  discovery used by `tests/minimal_init.lua`; when only other profiles exist it
+  prints the target-profile sync hint.
 - Sandboxes are removed after the command unless `--keep-env` / `--keep-artifacts`
   explicitly keeps them. Results report the kept path when applicable.
 
-`tests/minimal_init.lua` repeats the Lux path discovery natively (needed for
-native commands) and explicitly sources `plugin/*.lua` so tests also work
-under mini.test child processes started with `--clean` (`--noplugin`).
+`tests/minimal_init.lua` repeats the restricted Lux path discovery through
+`scripts/lib/dependencies.lua` (needed for native commands), inherits
+`NVIM_FORGE_RUNTIME_ONLY` into dev/smoke child processes, and explicitly sources
+`plugin/*.lua` so tests also work under mini.test child processes started with
+`--clean` (`--noplugin`).
 
 ## Test stack (ADR-003)
 
@@ -55,20 +69,22 @@ under mini.test child processes started with `--clean` (`--noplugin`).
 
 ```bash
 lx sync --lua-version 5.1
-nvim --headless -u tests/minimal_init.lua -c "luafile tests/smoke.lua" -c "qa!"
-nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite unit
-nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite integration
-nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite ui
-nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all --report /tmp/report.json
-nvim -l scripts/dev.lua [--headless] [--keep-env] [-- <nvim args>...]
-nvim --headless -u tests/minimal_init.lua -c "checkhealth <namespace>" -c "qa!"
-nvim --headless -u NONE -c "helptags doc" -c "qa!"
+nvim --headless --clean -u tests/minimal_init.lua -l tests/smoke.lua
+nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite smoke
+nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite unit
+nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite integration
+nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite ui
+nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua --suite all --report /tmp/report.json
+nvim --clean -l scripts/dev.lua [--headless] [--keep-env] [-- <nvim args>...]
+nvim --headless --clean -u tests/minimal_init.lua -c "checkhealth <namespace>" -c "qa!"
+nvim --headless --clean -u NONE -c "helptags doc" -c "qa!"
 stylua --check .
 selene .
 ```
 
-Native `scripts/test.lua` exit codes: `0` pass, `1` test failure/empty cases,
-`2` invalid arguments, `3` missing `mini.test` (run `lx sync`). It resolves the
+Native `scripts/test.lua` exit codes: `0` pass, `1` test failure/empty cases or
+missing `smoke: ok` marker, `2` invalid arguments, `3` missing `mini.test` or
+missing runtime profile (run `lx sync --lua-version 5.1`). It resolves the
 project root from its own path, so it works from any cwd.
 
 ## Plugin-manager verification (native and Forge)
@@ -201,8 +217,14 @@ Verification test coverage:
 - `--headless`: runs a startup probe (`dev: ready`) and exits.
 - `--keep-env`: keeps the sandbox and prints `dev environment kept: <path>`.
 
-### `nvim-forge test [--suite unit|integration|ui|all] [--json] [--keep-artifacts]`
+### `nvim-forge test [--suite smoke|unit|integration|ui|all] [--json] [--keep-artifacts]`
 - Unsupported suite → usage error (exit 2).
+- `--suite smoke` executes `tests/smoke.lua` directly with runtime-only
+  dependencies, ignores mini.test and returns `schema: nvim-forge.smoke/v1`
+  (`runner: "smoke"`, `state`, `marker: "smoke: ok"`, `marker_seen`,
+  `artifacts`); it exits 3 for a missing runtime dependency such as
+  `morph.nvim` in `tui` with the `lx sync --lua-version 5.1` hint, and exits 4
+  for assertion failure/abnormal exit/empty output without the marker.
 - Runs `scripts/test.lua` via Neovim in an isolated sandbox; machine-readable
   report is written inside the sandbox artifacts directory.
 - Exit codes: `0` pass (non-empty cases, no failures), `4` test failure /
@@ -274,7 +296,7 @@ Verification test coverage:
 - Failures → exit 1 with explicit diagnostic (missing docs, helptags error,
   outdated tags, help lookup failure).
 
-### `nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--json]`
+### `nvim-forge build [--version V] [--lua-version 5.1] [--sync] [--tests] [--check] [--verify-install] [--force] [--release] [--json]`
 - Always: validates `lux.toml`/`lux.lock`/modules/Lua syntax and release Git
   tag; generates a normalized rockspec with `lx generate-rockspec`; validates
   package/version/source tag/modules/dependencies; writes deterministic runtime
@@ -283,6 +305,17 @@ Verification test coverage:
 - Explicit optional stages: `--sync` (`lx sync` in isolated sandbox),
   `--tests` (full test suite), `--check` (static checks), `--verify-install`
   (local `lx install-rockspec` into temp tree + independent Neovim require).
+- `build --sync` defers lock validation until after sync, so a fresh project
+  can be prepared before tag checks; ordinary `build` never syncs or downloads
+  and missing lock fails before any test/build step. Manifest/path validation
+  happens before invoking `lx`; a missing tool exits 3.
+- Strict `--release` rejects `--sync` and any `--lua-version` other than `5.1`,
+  requires a clean working tree, tracked `lux.lock` and a tag at HEAD, snapshots
+  tracked files from the tagged commit (rejecting symlinks/submodules/path
+  escapes), runs internal sync/check/smoke/all/rockspec in that snapshot,
+  requires both `lazy`/`vim-plug` Git verification at the same commit, rechecks
+  the tag before writing `dist/`, and records source mode/tag/commit, lock
+  digest and per-manager stage conclusions in `dist/manifest.json`.
 - Refuses differing existing artifacts without `--force`; preserves a
   user-edited root rockspec. The validation step writes
   `<package>-<version>-1.rockspec` in the project root (absent → appears on
@@ -309,12 +342,18 @@ remove only this run's temporary directory. Real-subprocess coverage lives in
 
 ### `nvim-forge publish [--dry-run] [--execute --confirm] [--target git|luarocks|all] [--version V] [--json]`
 - Default dry-run reports version, targets, planned argv commands and verified
-  artifacts; no network/file/command side effects.
+  artifacts; no network/file/command side effects. It also reports `ready`,
+  `blocking_reasons` and local checks for Tag/HEAD/lock/artifacts/verification;
+  only manifests from strict `build --release` with matching tag, HEAD,
+  `lux.lock`, artifact hashes, both-manager Git verification and no `OWNER`
+  placeholder are ready. Ordinary/legacy manifests and missing artifacts
+  preview with `ready: false`.
 - `--execute` without `--confirm` → exit 2 `confirmation_required`;
   `--execute --confirm` → exit 5 `publish_not_performed` (real uploads
   intentionally disabled; no side effects).
 - Git-only projects block the LuaRocks target; explicit `--target luarocks`
-  fails `publish_restricted` (exit 5).
+  fails `publish_restricted` (exit 5). TUI Git delivery readiness does not
+  require LuaRocks or Lux installation.
 
 ## Environment variables
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import os
 import shutil
 import stat
@@ -13,6 +12,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from nvim_forge import project as project_module
 from nvim_forge.adapters import GitAdapter, NeovimAdapter, minimal_env
 from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
 from nvim_forge.adapters.versions import parse_version, version_at_least
@@ -44,19 +44,6 @@ from nvim_forge.scaffolding.validate import (
     validate_rendered_structure,
 )
 
-PROJECT_METADATA = ".nvim-forge.json"
-METADATA_SCHEMA_VERSION = "1"
-_NAMES_FIELDS = (
-    "project_name",
-    "repo_name",
-    "namespace",
-    "module",
-    "plugin_file",
-    "command_name",
-    "rock_package",
-    "entry_module",
-)
-
 
 def _require_neovim(config: AppConfig, *, minimum_version: str | None = None) -> NeovimAdapter:
     adapter = NeovimAdapter(config.tools.nvim, env=minimal_env(config.env))
@@ -72,6 +59,16 @@ def _require_neovim(config: AppConfig, *, minimum_version: str | None = None) ->
             "nvim is incompatible: " + "; ".join(probe.issues),
             code="nvim_incompatible",
             hint="Install Neovim >= 0.10 with LuaJIT, then retry.",
+        )
+    isolated = adapter.probe_isolated(base_env=config.env)
+    if not isolated.ok:
+        raise EnvironmentProblemError(
+            "nvim failed to start in an isolated HOME/XDG environment: " + isolated.summary(),
+            code="nvim_isolated_failed",
+            hint=(
+                "Set NVIM_FORGE_NVIM to the real Neovim binary instead of a launcher shim, "
+                "then retry."
+            ),
         )
     if minimum_version is not None:
         minimum = parse_version(minimum_version)
@@ -142,88 +139,28 @@ def _mcp_result_data(
     return data
 
 
+PROJECT_METADATA = project_module.PROJECT_METADATA
+
+
 def _metadata_content(manifest: TemplateManifest, names: ProjectNames) -> str:
-    payload = {
-        "schema_version": METADATA_SCHEMA_VERSION,
-        "generator": f"nvim-forge {GENERATOR_VERSION}",
-        "template": manifest.id,
-        "project_name": names.project_name,
-        "names": names.to_dict(),
-    }
-    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-
-
-def _metadata_names(payload: dict[str, Any]) -> ProjectNames | None:
-    names = payload.get("names")
-    if not isinstance(names, dict):
-        return None
-    if not all(isinstance(names.get(key), str) and names[key] for key in _NAMES_FIELDS):
-        return None
-    return ProjectNames(**{key: str(names[key]) for key in _NAMES_FIELDS})
+    return project_module.metadata_content(manifest.id, names, generator_version=GENERATOR_VERSION)
 
 
 def _read_project_metadata(root: Path) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
-    path = root / PROJECT_METADATA
-    if not os.path.lexists(path):
-        return None, []
-    if path.is_symlink() or not path.is_file():
-        return None, [
-            {
-                "path": PROJECT_METADATA,
-                "kind": "path_type_conflict",
-                "message": "project metadata is a symlink or not a regular file",
-            }
-        ]
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        return None, [
-            {
-                "path": PROJECT_METADATA,
-                "kind": "metadata_invalid",
-                "message": f"project metadata is not valid JSON: {exc}",
-            }
-        ]
-    if not isinstance(payload, dict):
-        return None, [
-            {
-                "path": PROJECT_METADATA,
-                "kind": "metadata_invalid",
-                "message": "project metadata must be a JSON object",
-            }
-        ]
-    template_id = payload.get("template")
-    available = {manifest.id for manifest in list_templates()}
-    if not isinstance(template_id, str) or template_id not in available:
-        return None, [
-            {
-                "path": PROJECT_METADATA,
-                "kind": "metadata_invalid",
-                "message": "project metadata has an unknown template identifier",
-            }
-        ]
-    if _metadata_names(payload) is None:
-        return None, [
-            {
-                "path": PROJECT_METADATA,
-                "kind": "metadata_invalid",
-                "message": "project metadata is missing complete project names",
-            }
-        ]
-    return payload, []
+    return project_module.read_project_metadata(root)
 
 
 def _detect_template_id(root: Path, names: ProjectNames) -> str:
-    markers = {
-        "library": "tests/pure_lua_spec.lua",
-        "tui": f"lua/{names.namespace}/panel.lua",
-        "agent": f"lua/{names.namespace}/session.lua",
-        "rpc": f"lua/{names.namespace}/framing.lua",
-    }
-    matches = [template_id for template_id, rel in markers.items() if (root / rel).is_file()]
-    if len(matches) == 1:
-        return matches[0]
-    return "basic"
+    return project_module.detect_template_id(root, names)
+
+
+def _next_step_hint(*, dry_run: bool) -> str:
+    prefix = "Next (dry run, nothing was written): " if dry_run else "Next: "
+    return (
+        f"\n{prefix}run `lx sync --lua-version 5.1` to create lux.lock and the .lux tree, "
+        "then `nvim --headless --clean -u tests/minimal_init.lua -l scripts/test.lua "
+        "--suite smoke`."
+    )
 
 
 def _new_summary(
@@ -279,8 +216,9 @@ def run_new(
                 "mcp": mcp_data,
                 "git": {"initialized": False, "dry_run": True},
                 "manifest": rendered.to_manifest_dict(),
+                "next_steps": ["lx sync --lua-version 5.1"],
             },
-            message=_new_summary(names, target, file_entries, True),
+            message=_new_summary(names, target, file_entries, True) + _next_step_hint(dry_run=True),
         )
 
     try:
@@ -370,13 +308,15 @@ def run_new(
             "mcp": mcp_data,
             "git": git_info,
             "manifest": rendered.to_manifest_dict(),
+            "next_steps": ["lx sync --lua-version 5.1"],
         },
         message=_new_summary(names, target, file_entries, False)
         + (
             "\nMCP configs/skills installed; client trust confirmation is still required."
             if not no_mcp
             else "\nMCP configs/skills skipped (--no-mcp)."
-        ),
+        )
+        + _next_step_hint(dry_run=False),
     )
     for level, code, message in diagnostics:
         result.add_diagnostic(level, code, message)
@@ -582,22 +522,14 @@ def run_init(
     if not root_path.exists() or not root_path.is_dir():
         raise UsageError(f"project directory does not exist or is not a directory: {root_path}")
     root = root_path.resolve()
-    metadata, metadata_conflicts = _read_project_metadata(root)
-    if template is not None:
-        template_id = template
-    elif metadata is not None:
-        template_id = str(metadata["template"])
-    else:
-        template_id = "basic"
-    if metadata is not None:
-        stored_names = _metadata_names(metadata)
-        assert stored_names is not None
-        names = stored_names
-    else:
-        name = _infer_existing_name(root)
-        names = normalize_names(name)
-    if template is None and metadata is None:
-        template_id = _detect_template_id(root, names)
+    selection = project_module.resolve_project_selection(
+        root,
+        explicit_template=template,
+        existing_name=_infer_existing_name(root),
+    )
+    template_id = selection.template
+    names = selection.names
+    metadata_conflicts = list(selection.conflicts)
     manifest = load_template(template_id)
     nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
     mcp_adapter = None if no_mcp else mcp.precheck_nvim_mcp(config)
@@ -608,6 +540,7 @@ def run_init(
     file_entries: list[dict[str, str]] = []
     creates: list[tuple[str, str, str]] = []  # path, content, role
     config_updates: list[tuple[str, str]] = []
+    migration_differences: list[dict[str, str]] = []
 
     for item in rendered.files:
         try:
@@ -636,14 +569,18 @@ def run_init(
         elif item.role in {"implementation", "config"}:
             file_entries.append({"path": item.path, "role": item.role, "status": "preserved"})
         else:
-            conflicts.append(
+            # Existing engineering files (README, rules, scripts, scenarios) are
+            # user-owned. Preserve them and list them as migration differences
+            # so init can still add genuinely missing files.
+            migration_differences.append(
                 {
                     "path": item.path,
-                    "kind": "file_conflict",
-                    "message": "existing engineering file differs; nvim-forge never overwrites it",
+                    "role": item.role,
+                    "status": "preserved",
+                    "reason": "existing engineering file differs from current template",
                 }
             )
-            file_entries.append({"path": item.path, "role": item.role, "status": "conflict"})
+            file_entries.append({"path": item.path, "role": item.role, "status": "preserved"})
 
     mcp_data = _mcp_result_data(
         enabled=not no_mcp,
@@ -707,6 +644,20 @@ def run_init(
             details={"conflicts": conflicts, "project_root": str(root), "dry_run": dry_run},
         )
 
+    migration_notes: list[str] = []
+    if migration_differences and not (root / "scripts" / "lib" / "dependencies.lua").is_file():
+        migration_notes.append(
+            "existing scripts predate scripts/lib/dependencies.lua; kept unchanged; "
+            "compare with a temporary fresh template and merge the --clean, profile "
+            "restriction and smoke/test changes manually"
+        )
+    if migration_differences:
+        migration_notes.append(
+            "preserved "
+            + ", ".join(item["path"] for item in migration_differences[:10])
+            + (" ..." if len(migration_differences) > 10 else "")
+        )
+
     if dry_run:
         return Result(
             data={
@@ -714,6 +665,9 @@ def run_init(
                 "project_root": str(root),
                 "template": manifest.id,
                 "names": names.to_dict(),
+                "next_steps": ["lx sync --lua-version 5.1"],
+                "migration_differences": migration_differences,
+                "migration_notes": migration_notes,
                 "files": [
                     {
                         **entry,
@@ -730,8 +684,10 @@ def run_init(
                 f"Dry run for existing project {root}: "
                 f"{sum(1 for e in file_entries if e['status'] == 'create')} file(s) created, "
                 f"{sum(1 for e in file_entries if e['status'] == 'preserved')} preserved, "
-                f"{sum(1 for e in file_entries if e['status'] == 'unchanged')} unchanged."
-            ),
+                f"{sum(1 for e in file_entries if e['status'] == 'unchanged')} unchanged, "
+                f"{len(migration_differences)} migration difference(s)."
+            )
+            + _next_step_hint(dry_run=True),
         )
 
     # Validate syntax again from a temp tree of rendered files (already done at render time).
@@ -795,19 +751,36 @@ def run_init(
         "project_root": str(root),
         "template": manifest.id,
         "names": names.to_dict(),
+        "next_steps": ["lx sync --lua-version 5.1"],
+        "migration_differences": migration_differences,
+        "migration_notes": migration_notes,
         "files": file_entries,
         "mcp": mcp_data,
         "conflicts": [],
     }
-    return Result(
+    result = Result(
         data=data,
         message=summary
+        + (
+            f", {len(migration_differences)} migration difference(s) preserved"
+            if migration_differences
+            else ""
+        )
         + (
             "\nMCP configs/skills installed; client trust confirmation is still required."
             if not no_mcp
             else "\nMCP configs/skills skipped (--no-mcp)."
-        ),
+        )
+        + _next_step_hint(dry_run=False),
     )
+    if migration_differences:
+        result.add_diagnostic(
+            "warning",
+            "migration_differences",
+            "; ".join(migration_notes)
+            or "existing engineering files differ from the current template and were preserved",
+        )
+    return result
 
 
 __all__ = ["run_init", "run_new", "run_templates"]

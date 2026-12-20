@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ TESTED_VERSION = (0, 7, 2)
 MINIMUM_VERSION = (0, 7, 2)
 
 # Verified against nvim-mcp 0.7.2 `skills list`.
+RESOURCE_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])((?:references|templates)/[A-Za-z0-9_.-]+)")
+HELPER_FILE_RE = re.compile(r"`(lint_rules\.py|templates\.json)`")
 EXPECTED_SKILLS: tuple[str, ...] = (
     "nvim-mcp",
     "nvim-context",
@@ -38,6 +41,25 @@ class SkillEntry:
 
     def to_dict(self) -> dict[str, str]:
         return {"name": self.name, "description": self.description}
+
+
+def required_skill_resources(skill_dir: Path) -> list[str]:
+    """Return referenced resource files that must exist beside SKILL.md.
+
+    The check follows references declared by the skill text so a same-version
+    nvim-mcp update that adds more reference files continues to pass, while a
+    missing SKILL.md or referenced resource fails validation.
+    """
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file() or skill_md.is_symlink():
+        return []
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    refs = set(RESOURCE_REF_RE.findall(text))
+    refs.update(HELPER_FILE_RE.findall(text))
+    return sorted(ref for ref in refs if ".." not in ref and not ref.startswith("/"))
 
 
 @dataclass(frozen=True)
@@ -245,17 +267,30 @@ class NvimMcpAdapter(Adapter):
         """Static completeness check used when nvim-mcp is unavailable."""
         missing_dirs: list[str] = []
         missing_skill_md: list[str] = []
+        missing_resources: list[str] = []
         for name in EXPECTED_SKILLS:
             skill_dir = directory / name
             if not skill_dir.is_dir():
                 missing_dirs.append(name)
                 continue
-            if not (skill_dir / "SKILL.md").is_file():
+            skill_md = skill_dir / "SKILL.md"
+            if not skill_md.is_file():
                 missing_skill_md.append(name)
+                continue
+            for rel in required_skill_resources(skill_dir):
+                resource = skill_dir / rel
+                if not resource.is_file() or resource.is_symlink():
+                    missing_resources.append(f"{name}/{rel}")
         return {
             "directory": str(directory),
             "exists": directory.is_dir(),
             "missing_skills": missing_dirs,
             "missing_skill_md": missing_skill_md,
-            "complete": directory.is_dir() and not missing_dirs and not missing_skill_md,
+            "missing_resources": sorted(missing_resources),
+            "complete": (
+                directory.is_dir()
+                and not missing_dirs
+                and not missing_skill_md
+                and not missing_resources
+            ),
         }

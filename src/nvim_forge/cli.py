@@ -170,6 +170,29 @@ def init_command(
     _run("init", as_json, action)
 
 
+@app.command("sync")
+def sync_command(
+    lua_version: Annotated[
+        str,
+        typer.Option(
+            "--lua-version",
+            help="Lux Lua profile to synchronize (default: 5.1).",
+        ),
+    ] = "5.1",
+    as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
+) -> None:
+    """Create/update lux.lock and the target .lux tree with Lux."""
+    from nvim_forge.workflows.sync import run_sync
+
+    def action() -> Result[Any]:
+        return run_sync(
+            AppConfig.from_environment(cwd=Path.cwd()),
+            lua_version=lua_version,
+        )
+
+    _run("sync", as_json, action)
+
+
 @app.command("templates")
 def templates_command(
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
@@ -272,7 +295,8 @@ def dev_command(
 @app.command("test")
 def test_command(
     suite: Annotated[
-        str, typer.Option("--suite", "-s", help="Test suite: unit|integration|ui|all.")
+        str,
+        typer.Option("--suite", "-s", help="Test suite: smoke|unit|integration|ui|all."),
     ] = "all",
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
     keep_artifacts: Annotated[
@@ -428,6 +452,16 @@ def build_command(
         bool,
         typer.Option("--force", help="Replace conflicting existing files in dist/."),
     ] = False,
+    release: Annotated[
+        bool,
+        typer.Option(
+            "--release",
+            help=(
+                "Strict release build from a clean tagged Git commit with dependency "
+                "sync, check, smoke, tests and both-manager Git verification."
+            ),
+        ),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit versioned JSON to stdout.")] = False,
 ) -> None:
     """Build local plugin artifacts and an artifact manifest into dist/."""
@@ -444,6 +478,7 @@ def build_command(
             run_check=check,
             verify_install=verify_install,
             force=force,
+            release=release,
         )
 
     _run("build", as_json, action)

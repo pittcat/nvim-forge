@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jinja2 import DictLoader, Environment, StrictUndefined
+from jinja2 import BaseLoader, Environment, StrictUndefined, TemplateNotFound
 
-from nvim_forge.errors import TemplateError
+from nvim_forge.errors import TemplateError, UsageError
 from nvim_forge.paths import validate_relative_path
 from nvim_forge.scaffolding.manifest import TemplateManifest, read_template_source
 from nvim_forge.scaffolding.naming import ProjectNames
@@ -105,8 +105,23 @@ def render_project(
         if entry.source not in template_sources:
             source = read_template_source(manifest.id, entry.source)
             template_sources[entry.source] = _normalize_text(source)
+
+    class _TemplateLoader(BaseLoader):
+        def __init__(self, template_id: str, sources: dict[str, str]) -> None:
+            self.template_id = template_id
+            self.sources = sources
+
+        def get_source(self, environment: Environment, template: str) -> tuple[str, None, Any]:
+            if template not in self.sources:
+                try:
+                    source_text = read_template_source(self.template_id, template)
+                except UsageError as exc:
+                    raise TemplateNotFound(template) from exc
+                self.sources[template] = _normalize_text(source_text)
+            return self.sources[template], None, lambda: True
+
     env = Environment(
-        loader=DictLoader(template_sources),
+        loader=_TemplateLoader(manifest.id, template_sources),
         undefined=StrictUndefined,
         autoescape=False,  # noqa: S701 - generates code/config text, not HTML
         keep_trailing_newline=True,

@@ -166,6 +166,11 @@
       "role": "config"
     },
     {
+      "source": "shared/files/scripts_dependencies.lua.j2",
+      "output": "scripts/lib/dependencies.lua",
+      "role": "engineering"
+    },
+    {
       "source": "shared/files/scripts_test.lua.j2",
       "output": "scripts/test.lua",
       "role": "engineering"

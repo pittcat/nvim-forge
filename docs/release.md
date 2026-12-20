@@ -29,7 +29,7 @@ Run inside a tagged generated plugin project:
 
 ```bash
 git tag v0.1.0
-nvim-forge build [--sync] [--tests] [--check] [--verify-install] [--force] [--json]
+nvim-forge build [--sync] [--tests] [--check] [--verify-install] [--force] [--release] [--json]
 ```
 
 - Always: validates `lux.toml` (package/version/lua/source/modules), `lux.lock`,
@@ -44,6 +44,21 @@ nvim-forge build [--sync] [--tests] [--check] [--verify-install] [--force] [--js
   `--sync` (`lx sync`), `--tests` (full project suite), `--check` (static
   checks), `--verify-install` (install the built rockspec into a temporary Lux
   tree with `file://` source and require the plugin in an independent Neovim).
+- Fresh projects: `build --sync` defers lock validation until after sync, so a
+  missing `lux.lock` can be created before tag checks; ordinary `build` never
+  syncs or downloads and rejects a missing lock before tests/artifacts.
+  Manifest/path validation happens before invoking `lx`; missing tools exit 3.
+- Strict delivery: `build --release` rejects `--sync` and any
+  `--lua-version` other than `5.1`, and requires a clean worktree, tracked
+  `lux.lock` and a tag at HEAD. It materializes tracked files from the tagged
+  commit into a temporary snapshot (rejecting symlinks, submodules and path
+  escapes), runs internal sync/check/smoke/all/rockspec in that snapshot without
+  writing back, and rechecks the tag before writing artifacts. It verifies both
+  `lazy.nvim` and `vim-plug` from Git using `NVIM_FORGE_LAZY_PATH`,
+  `NVIM_FORGE_PLUG_PATH` (and `NVIM_FORGE_MORPH_PATH` for TUI); missing manager
+  paths exit 3/blocked. `dist/manifest.json` records source mode/tag/commit,
+  lock SHA-256 and each manager's commit/stage/cleanup evidence. Only strict
+  release manifests can make `publish` ready.
 - Source archive includes only runtime files (`lua/**`, `plugin/**`, `doc/*.txt`,
   `README.md`, optional `LICENSE*`), with fixed timestamps/ownership/mode. It
   excludes tests, scripts, `.lux`, `.git`, `.agents`, `.claude`, `.codex`,
@@ -101,7 +116,11 @@ nvim-forge publish --execute --confirm [...]
 
 - Default/`--dry-run`: reports version, targets, planned argument-vector
   commands and verified `dist/` artifacts; performs no network calls, no file
-  writes and no command execution. Missing `dist/manifest.json` produces an
+  writes and no command execution. It reports `ready` and `blocking_reasons`
+  after rechecking local Tag/HEAD, `lux.lock`, artifact hashes and strict-build
+  verification evidence; ordinary/legacy manifests, missing artifacts, `OWNER`
+  placeholders, moved tags or lock drift preview with `ready: false` and name
+  the offending tag/commit/file. Missing `dist/manifest.json` produces an
   `artifacts_missing` warning and plans `nvim-forge build` (execute mode
   refuses without artifacts). Hash/package/version mismatches fail with exit 5.
 - Git-only projects (e.g. `tui` with `morph-nvim` Git dependency): LuaRocks
@@ -116,14 +135,19 @@ nvim-forge publish --execute --confirm [...]
 - No account or API token is needed for dry-run or the publication-readiness
   tests. The planned LuaRocks command references `$LUAROCKS_API_KEY` by name
   only; the CLI never reads or prints credentials.
+- Atomic artifact writes roll back already-written files if a later artifact or
+  manifest write fails; dry-run never writes files or contacts the network.
+- Git-only TUI readiness does not require LuaRocks or a Lux install for Git
+  consumers; LuaRocks remains blocked by `publish_restricted`.
 
 ### Manual publish runbook (for a future authorized release)
 
 1. Ensure `lux.toml` `[source]` has a real repository owner/URL (replace
    `OWNER`), update version in `pyproject.toml` / `lux.toml`, commit and tag
    `v<version>`.
-2. Build plugin artifacts: `nvim-forge build --tests --check --verify-install`.
-3. Verify the plan: `nvim-forge publish --dry-run --json`.
+2. Build plugin artifacts: `nvim-forge build --release --verify-install`.
+3. Verify the plan: `nvim-forge publish --dry-run --json` and require
+   `ready: true` with an empty `blocking_reasons` list for a strict release.
 4. Push the tag manually (`git push origin v<version>`).
 5. For LuaRocks publishable templates (`basic`, `library`, `agent`, `rpc`
    without Git-only runtime deps), upload the rockspec manually with the

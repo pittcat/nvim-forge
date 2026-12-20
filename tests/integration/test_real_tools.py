@@ -17,7 +17,7 @@ from nvim_forge.adapters import (
     NvimMcpAdapter,
     minimal_env,
 )
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, required_skill_resources
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_OK
 from nvim_forge.workflows.doctor import run_doctor
@@ -249,9 +249,11 @@ def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
     result = adapter.install_skills(target)
     assert result.ok, result.summary()
     files = sorted(p for p in target.rglob("*") if p.is_file())
-    assert len(files) == 33
+    assert files
     for name in EXPECTED_SKILLS:
         assert (target / name / "SKILL.md").is_file(), name
+        for resource in required_skill_resources(target / name):
+            assert (target / name / resource).is_file(), f"{name}/{resource}"
     for ref in ("exploration.md", "ui-testing.md", "mini-test.md", "regression.md"):
         assert (target / "nvim-plugin-dev" / "references" / ref).is_file()
     for template in ("minimal_init.lua", "test_plugin.lua", "test_ui.lua"):
@@ -270,7 +272,8 @@ def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
 
     repeat = adapter.install_skills(target)
     assert repeat.ok
-    assert "33 skipped" in repeat.stdout
+    assert "0 created" in repeat.stdout
+    assert "0 replaced" in repeat.stdout
 
     tampered = target / "nvim-mcp" / "SKILL.md"
     original_content = tampered.read_text(encoding="utf-8")

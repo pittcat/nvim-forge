@@ -6,15 +6,18 @@ import json
 from pathlib import Path
 from typing import Any
 
-from nvim_forge.adapters import CommandRunner, minimal_env
+from nvim_forge.adapters import CommandRunner
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EXIT_ERROR,
-    EnvironmentProblemError,
     UsageError,
 )
 from nvim_forge.result import Result
-from nvim_forge.workflows.isolated_env import create_isolated_env, resolve_project_root
+from nvim_forge.workflows.isolated_env import (
+    create_isolated_env,
+    require_isolated_nvim,
+    resolve_project_root,
+)
 
 
 def _project_root(config: AppConfig) -> Path:
@@ -28,12 +31,6 @@ def run_dev(
     keep_env: bool = False,
 ) -> Result[dict[str, Any]]:
     """Launch an isolated Neovim instance for the current project."""
-    if not config.tools.nvim:
-        raise EnvironmentProblemError(
-            "nvim is required for dev",
-            code="nvim_missing",
-            hint="Install Neovim >= 0.10 or set NVIM_FORGE_NVIM.",
-        )
     root = _project_root(config)
     minimal_init = root / "tests" / "minimal_init.lua"
     if not minimal_init.is_file():
@@ -41,9 +38,9 @@ def run_dev(
             "tests/minimal_init.lua is missing in this project",
             hint="Run `nvim-forge init` or restore tests/minimal_init.lua.",
         )
+    nvim_adapter = require_isolated_nvim(config, role="dev")
+    nvim_executable = nvim_adapter.executable or config.tools.nvim or "nvim"
     runner = CommandRunner()
-    if runner.resolve(config.tools.nvim, env=minimal_env(config.env)) is None:
-        raise EnvironmentProblemError("nvim executable not found", code="nvim_missing")
     isolated = create_isolated_env(root, base_env=config.env, keep=keep_env)
     bootstrap = isolated.root / "dev-bootstrap.lua"
     bootstrap.write_text(
@@ -56,7 +53,8 @@ def run_dev(
         encoding="utf-8",
     )
     cmd = [
-        config.tools.nvim,
+        nvim_executable,
+        "--clean",
         "-u",
         str(bootstrap),
         "-i",

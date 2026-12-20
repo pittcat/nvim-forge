@@ -46,6 +46,8 @@ vim.fn.mkdir(vim.fs.joinpath(home, ".cache"), "p")
 local env = {
   PATH = vim.env.PATH or "",
   HOME = home,
+  NVIM_FORGE_ISOLATED = "1",
+  NVIM_FORGE_RUNTIME_ONLY = "1",
   XDG_CONFIG_HOME = vim.fs.joinpath(home, ".config"),
   XDG_DATA_HOME = vim.fs.joinpath(home, ".local", "share"),
   XDG_STATE_HOME = vim.fs.joinpath(home, ".local", "state"),
@@ -63,6 +65,7 @@ for _, key in ipairs(proxy_keys) do
 end
 
 local child_args = {
+  "--clean",
   "-u",
   root .. "/tests/minimal_init.lua",
   "-i",

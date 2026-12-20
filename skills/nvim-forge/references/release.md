@@ -12,7 +12,18 @@
   and writes `dist/` with an artifact manifest (name, version, sha256, size,
   purpose, publishable). Optional explicit stages: `--sync`, `--tests`,
   `--check`, `--verify-install`; `--force` replaces differing existing
-  artifacts. No upload occurs.
+  artifacts. No upload occurs. `build --sync` can create a missing lock before
+  lock validation; ordinary build never downloads.
+- Strict release build: `nvim-forge build --release` requires
+  `--lua-version 5.1`, rejects `--sync`, and refuses dirty worktrees,
+  untracked/missing `lux.lock`, symlinks/submodules or a tag not at HEAD. It
+  snapshots tracked files from the tagged commit, runs internal
+  sync/check/smoke/mini.test/rockspec in that snapshot without writing back,
+  rechecks the tag before writing `dist/`, and verifies both `lazy.nvim` and
+  `vim-plug` from Git (`NVIM_FORGE_LAZY_PATH`, `NVIM_FORGE_PLUG_PATH`, optional
+  `NVIM_FORGE_MORPH_PATH`; missing paths exit 3/blocked). The manifest records
+  source mode/tag/commit, lock digest and both managers' commit and stage
+  conclusions. No upload occurs.
 - Root rockspec: the validation step writes
   `<package>-<version>-1.rockspec` in the project root. It appears after a
   successful build when absent, pre-existing custom bytes are preserved
@@ -28,7 +39,12 @@
   `luarocks_publishable: false`) and must not be counted as passed. Publish is
   dry-run by default:
   `nvim-forge publish --dry-run --json` lists version, targets, planned argv
-  commands and verified artifacts without external side effects.
+  commands and verified artifacts without external side effects. It also
+  reports `ready` and `blocking_reasons` after rechecking local Tag/HEAD,
+  `lux.lock`, artifact hashes and strict-release verification evidence.
+  Ordinary/legacy manifests, missing artifacts, `OWNER` placeholders, moved
+  tags or lock drift are previewable but never ready. Git-only TUI delivery
+  readiness does not require LuaRocks or Lux for consumers.
   `--execute` without `--confirm` fails with `confirmation_required`;
   `--execute --confirm` preflights and stops with `publish_not_performed` in
   this release (real uploads intentionally disabled, no side effects).

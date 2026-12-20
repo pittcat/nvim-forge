@@ -30,16 +30,18 @@ documentation to compare behavior.
   containing spaces and CJK characters).
 - `--dry-run` prints `create <path>` lines and writes **nothing** (verified the
   target directory does not exist afterwards).
-- Omitting `NAME` installs all 9 skills: **33 files** total, including
-  `SKILL.md`, `references/*.md`, `templates/*.lua` for `nvim-plugin-dev`, and
-  helper files for `generate-safe-nvim-lua` / `rewrite-unsafe-nvim-lua`.
+- Omitting `NAME` installs every file bundled with the installed nvim-mcp
+  version: the 9 skills' `SKILL.md` files plus their referenced
+  `references/*.md`, `templates/*.lua`, and helper files. The exact file count
+  is owned by nvim-mcp and is not pinned by Forge (the 0.7.2 binary emits a
+  larger shared-reference expansion than the earlier 0.6.x layout).
 - Shared references are expanded into each skill (e.g. `connection-safety.md`
   under `nvim-mcp`, `nvim-debug`, `nvim-plugin-dev` has identical content).
   The binary's expanded output differs from the sibling repository's
   `skills/shared` layout, so Forge must install via the binary, never by copying
   sibling files.
 - Re-running install on an untouched directory is idempotent: exit 0 and
-  `result: 0 created, 0 replaced, 33 skipped`.
+  `result: 0 created, 0 replaced, <installed-file-count> skipped`.
 - Conflicting content in a same-named file: exit code **1**, prints `conflict`
   lines, blocks the whole batch (`Error: conflicting files under ...`). Files
   with identical content are skipped; unrelated extra files are untouched.

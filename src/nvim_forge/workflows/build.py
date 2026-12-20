@@ -8,9 +8,11 @@ import io
 import json
 import os
 import re
+import shutil
 import tarfile
+import tempfile
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -24,7 +26,9 @@ from nvim_forge.adapters import (
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EXIT_BUILD,
+    EXIT_ENVIRONMENT,
     EXIT_OK,
+    EXIT_TEST,
     EnvironmentProblemError,
     UsageError,
 )
@@ -39,12 +43,28 @@ from nvim_forge.workflows.release_artifacts import (
     validate_rockspec_text,
     write_dist_artifacts,
 )
+from nvim_forge.workflows.release_source import (
+    ReleaseSource,
+    ReleaseSourceError,
+    build_commit_source_archive,
+    materialize_snapshot,
+    resolve_release_source,
+    revalidate_release_source,
+)
+from nvim_forge.workflows.sync import (
+    SUPPORTED_LUA_VERSIONS,
+    load_lock_json,
+    lock_sha256,
+    sync_project,
+    validate_lux_paths,
+)
 from nvim_forge.workflows.test_runner import run_test
+from nvim_forge.workflows.verify import run_verify
 
 DEFAULT_SOURCE_MTIME = 1704067200
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?$")
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-LUA_VERSIONS = frozenset({"5.1", "5.2", "5.3", "5.4", "5.5", "jit", "jit52"})
+LUA_VERSIONS = SUPPORTED_LUA_VERSIONS
 
 
 class _BuildStop(Exception):
@@ -81,6 +101,10 @@ class _BuildRun:
     run_check: bool
     verify_install: bool
     force: bool
+    release: bool = False
+    release_source: ReleaseSource | None = None
+    source_mode: str = "worktree"
+    verification: dict[str, Any] | None = None
     state: dict[str, Any] = field(default_factory=dict)
     stages: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -140,7 +164,12 @@ class _BuildRun:
             "restrictions": self.restrictions,
             "luarocks_publishable": self.publishable,
             "source_tag": self.tag,
+            "source_mode": self.source_mode,
+            "source_commit": self.commit_sha,
             "commit_sha": self.commit_sha,
+            "lock_sha256": self.state.get("lock_sha256"),
+            "verification": self.verification,
+            "release": self.release,
             "manifest_path": self.state.get("manifest_path"),
             "manifest_sha256": self.state.get("manifest_sha256"),
         }
@@ -234,29 +263,14 @@ class _BuildRun:
                 )
             self.modules[str(module_name)] = rel_path
 
-        # Lockfile + lua sources.
         if self.requested_version and self.requested_version != manifest_version:
             self.add_warning(
                 "version_override",
                 f"building release version {self.version} while lux.toml version is "
                 f"{manifest_version}",
             )
-        lock_path = self.root / "lux.lock"
-        if not lock_path.is_file():
-            self.stage("validate", "failed", detail="lux.lock is missing")
-            self.fail(
-                "build_validation",
-                "lux.lock is missing (run `lx sync --lua-version 5.1`)",
-            )
-        try:
-            lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            self.stage("validate", "failed", detail=f"lux.lock invalid: {exc}")
-            self.fail("build_validation", f"lux.lock is invalid JSON: {exc}")
-        if not isinstance(lock_data, dict) or "version" not in lock_data:
-            self.stage("validate", "failed", detail="lux.lock structure invalid")
-            self.fail("build_validation", "lux.lock is missing its version field")
-
+        # Lock validation is deferred until after the optional sync stage so
+        # `build --sync` can create lux.lock from a fresh project.
         self._analyze_dependencies()
         self._validate_runtime_tree()
         self._validate_lua_syntax()
@@ -266,6 +280,17 @@ class _BuildRun:
             modules=len(self.modules),
             publishable=self.publishable,
         )
+
+    def load_lock(self) -> None:
+        try:
+            validate_lux_paths(self.root)
+        except Exception as exc:
+            self.stage("validate", "failed", detail=str(exc))
+            self.fail("build_path_unsafe", str(exc))
+        _lock, error = load_lock_json(self.root)
+        if error is not None:
+            self.stage("validate", "failed", detail=error)
+            self.fail("build_validation", error)
 
     def _analyze_dependencies(self) -> None:
         dependencies = self.manifest.get("dependencies")
@@ -397,13 +422,23 @@ class _BuildRun:
                 hint="Install Lux or set NVIM_FORGE_LX.",
             )
         self._sandbox()
-        adapter = LuxAdapter(self.config.tools.lx, env=self.lux_env, timeout=600.0)
-        if not adapter.is_available():
-            raise EnvironmentProblemError("lx executable not found", code="lx_missing")
-        sync = adapter.sync(self.root, lua_version=self.lua_version)
-        if not sync.ok:
-            self.stage("sync", "failed", detail=sync.summary())
-            self.fail("lux_sync_failed", f"lx sync failed: {sync.summary()}")
+        result = sync_project(
+            self.config,
+            root=self.root,
+            lua_version=self.lua_version,
+            sandbox_root=self.isolated.root,
+        )
+        if not result.ok:
+            detail = result.message or "lx sync failed"
+            self.stage("sync", "failed", detail=detail)
+            self.problems.append(detail)
+            for diagnostic in result.diagnostics:
+                self.diagnostics.append((diagnostic.level, diagnostic.code, diagnostic.message))
+            raise _BuildStop(
+                "lux_sync_failed",
+                detail,
+                exit_code=result.exit_code or EXIT_BUILD,
+            )
         self.stage("sync", "passed", lua_version=self.lua_version)
 
     def run_tests_stage(self) -> None:
@@ -449,6 +484,16 @@ class _BuildRun:
 
     def _resolve_tag(self) -> None:
         assert self.version is not None
+        if self.release_source is not None:
+            self.tag = self.release_source.tag
+            self.commit_sha = self.release_source.commit
+            self.stage(
+                "source_tag",
+                "passed",
+                tag=self.tag,
+                commit=self.commit_sha,
+            )
+            return
         git = self.config.tools.git
         if not git:
             raise EnvironmentProblemError(
@@ -746,8 +791,21 @@ class _BuildRun:
         self,
         rockspec_bytes: bytes,
         source_bytes: bytes,
+        *,
+        extra_manifest: dict[str, Any] | None = None,
     ) -> None:
         assert self.package is not None and self.version is not None
+        manifest_extra: dict[str, Any] = {
+            "source_mode": self.source_mode,
+            "source_tag": self.tag,
+            "source_commit": self.commit_sha,
+            "strict_release": self.release,
+        }
+        local_lock_sha = lock_sha256(self.root)
+        if local_lock_sha is not None:
+            manifest_extra["lock_sha256"] = local_lock_sha
+        if extra_manifest:
+            manifest_extra.update(extra_manifest)
         try:
             artifact_entries, manifest_bytes = write_dist_artifacts(
                 self.root,
@@ -760,6 +818,7 @@ class _BuildRun:
                 rockspec_bytes=rockspec_bytes,
                 source_bytes=source_bytes,
                 force=self.force,
+                extra_manifest=manifest_extra,
             )
         except DistTransactionError as exc:
             if exc.stage_detail is not None:
@@ -772,10 +831,414 @@ class _BuildRun:
 
     # -- orchestration ---------------------------------------------------
 
+    def _release_manifest_version(self) -> str:
+        lux_path = self.root / "lux.toml"
+        if not lux_path.is_file() or lux_path.is_symlink():
+            self.stage("validate", "failed", detail="lux.toml is missing")
+            self.fail("build_validation", "lux.toml is missing")
+        try:
+            manifest = tomllib.loads(lux_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            self.stage("validate", "failed", detail=f"lux.toml invalid: {exc}")
+            self.fail("build_validation", f"lux.toml is invalid: {exc}")
+        manifest_version = manifest.get("version")
+        if not isinstance(manifest_version, str) or not manifest_version:
+            self.stage("validate", "failed", detail="missing version in lux.toml")
+            self.fail("build_validation", "lux.toml version is missing")
+        version = self.requested_version or manifest_version
+        if not VERSION_RE.fullmatch(version):
+            self.stage("validate", "failed", detail=f"invalid release version {version!r}")
+            self.fail(
+                "build_validation",
+                f"release version {version!r} must be a concrete release version like 0.1.0",
+            )
+        return version
+
+    def _release_verify(self, source: ReleaseSource) -> dict[str, Any]:
+        verify_config = replace(self.config, cwd=self.root)
+        result = run_verify(verify_config, manager="all", source="git")
+        if result.exit_code == EXIT_ENVIRONMENT:
+            env = self.config.env
+            missing_vars: list[str] = []
+            if not env.get("NVIM_FORGE_LAZY_PATH"):
+                missing_vars.append("NVIM_FORGE_LAZY_PATH")
+            if not env.get("NVIM_FORGE_PLUG_PATH"):
+                missing_vars.append("NVIM_FORGE_PLUG_PATH")
+            dependencies = self.manifest.get("dependencies")
+            if (
+                isinstance(dependencies, dict)
+                and "morph-nvim" in dependencies
+                and not env.get("NVIM_FORGE_MORPH_PATH")
+            ):
+                missing_vars.append("NVIM_FORGE_MORPH_PATH")
+            detail = result.message or "plugin-manager verification is blocked"
+            if missing_vars:
+                detail += "; set " + ", ".join(missing_vars) + " to explicit manager paths"
+            self.stage("verify", "blocked", detail=detail)
+            raise _BuildStop(
+                "release_verify_blocked",
+                detail,
+                exit_code=EXIT_ENVIRONMENT,
+            )
+        if not result.ok:
+            detail = result.message or "plugin-manager verification failed"
+            self.stage("verify", "failed", detail=detail)
+            raise _BuildStop(
+                "release_verify_failed",
+                detail,
+                exit_code=result.exit_code or EXIT_BUILD,
+            )
+        data = result.data or {}
+        managers = data.get("managers")
+        if not isinstance(managers, list):
+            self.stage("verify", "failed", detail="verification report has no managers")
+            raise _BuildStop(
+                "release_verify_report_invalid",
+                "verification report has no managers list",
+            )
+        summaries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in managers:
+            if not isinstance(item, dict):
+                self.stage("verify", "failed", detail="invalid manager report entry")
+                raise _BuildStop(
+                    "release_verify_report_invalid",
+                    "verification report contains an invalid manager entry",
+                )
+            name = str(item.get("manager") or "")
+            status = item.get("status")
+            commit = item.get("commit")
+            source_name = item.get("source")
+            cleanup = item.get("cleanup")
+            stages = item.get("stages")
+            if (
+                name not in {"lazy", "vim-plug"}
+                or status != "passed"
+                or source_name != "git"
+                or not isinstance(commit, str)
+                or commit.lower() != source.commit.lower()
+                or not isinstance(cleanup, dict)
+                or cleanup.get("status") != "passed"
+                or not isinstance(stages, list)
+                or any(
+                    not isinstance(stage, dict) or stage.get("status") != "passed"
+                    for stage in stages
+                )
+            ):
+                self.stage(
+                    "verify",
+                    "failed",
+                    detail=f"manager {name or 'unknown'} did not pass at commit {source.commit}",
+                )
+                raise _BuildStop(
+                    "release_verify_report_invalid",
+                    f"verification evidence for manager {name or 'unknown'} is not a passed "
+                    f"Git verification at commit {source.commit}",
+                )
+            seen.add(name)
+            summaries.append(
+                {
+                    "manager": name,
+                    "status": status,
+                    "source": source_name,
+                    "commit": commit,
+                    "manager_version": item.get("manager_version"),
+                    "stages": [
+                        {"name": stage.get("name"), "status": stage.get("status")}
+                        for stage in stages
+                    ],
+                    "cleanup": {
+                        "status": cleanup.get("status"),
+                        "reason": cleanup.get("reason"),
+                    },
+                }
+            )
+        if seen != {"lazy", "vim-plug"}:
+            missing = sorted({"lazy", "vim-plug"} - seen)
+            self.stage("verify", "failed", detail=f"missing managers: {', '.join(missing)}")
+            raise _BuildStop(
+                "release_verify_report_invalid",
+                "verification report is missing required managers: " + ", ".join(missing),
+            )
+        self.stage(
+            "verify",
+            "passed",
+            source="git",
+            manager="all",
+            commit=source.commit,
+            managers=sorted(seen),
+        )
+        return {
+            "source": "git",
+            "manager": "all",
+            "commit": source.commit,
+            "status": "passed",
+            "managers": summaries,
+        }
+
+    def _merge_child_stages(self, child: _BuildRun) -> None:
+        known = {stage.get("name") for stage in self.stages}
+        for stage in child.stages:
+            name = stage.get("name")
+            if name not in known:
+                self.stages.append(dict(stage))
+                known.add(name)
+
+    def _prepare_snapshot_git(self, snapshot: Path, source: ReleaseSource, version: str) -> None:
+        """Best-effort Git context for `lx generate-rockspec` in the snapshot."""
+        git = self.config.tools.git
+        if not git:
+            return
+        env = minimal_env(self.config.env)
+        runner = CommandRunner()
+        commands = [
+            [git, "init", "-q"],
+            [git, "add", "-A"],
+            [
+                git,
+                "-c",
+                "user.name=nvim-forge",
+                "-c",
+                "user.email=forge@example.invalid",
+                "commit",
+                "-qm",
+                "release snapshot",
+            ],
+        ]
+        for tag in dict.fromkeys([*release_tag_candidates(version), source.tag]):
+            commands.append(
+                [
+                    git,
+                    "-c",
+                    "user.name=nvim-forge",
+                    "-c",
+                    "user.email=forge@example.invalid",
+                    "tag",
+                    "-f",
+                    tag,
+                ]
+            )
+        for argv in commands:
+            result = runner.run(argv, cwd=snapshot, env=env, timeout=60)
+            if not result.ok:
+                return
+
+    def execute_release(self) -> Result[dict[str, Any]]:
+        temp_root: Path | None = None
+        child: _BuildRun | None = None
+        try:
+            if self.lua_version != "5.1":
+                raise UsageError(
+                    "--release requires --lua-version 5.1 to match generated project runtime",
+                    code="release_lua_version",
+                )
+            if self.run_sync:
+                raise UsageError(
+                    "--release cannot be combined with --sync; the committed lock is used "
+                    "in an isolated snapshot",
+                    code="release_sync_conflict",
+                )
+            version = self._release_manifest_version()
+            try:
+                source = resolve_release_source(
+                    self.config.env,
+                    self.config.tools.git,
+                    self.root,
+                    version,
+                )
+            except ReleaseSourceError as exc:
+                if exc.code == "git_missing":
+                    raise EnvironmentProblemError(
+                        exc.message,
+                        code="git_missing",
+                        hint="Install Git or set NVIM_FORGE_GIT.",
+                    ) from exc
+                self.stage("source_tag", "failed", detail=exc.message)
+                self.fail(exc.code, exc.message)
+            self.source_mode = "git"
+            self.release_source = source
+            temp_root = Path(tempfile.mkdtemp(prefix="nvim-forge-release-")).resolve()
+            snapshot = temp_root / "project"
+            materialize_snapshot(source.files, snapshot)
+            self._prepare_snapshot_git(snapshot, source, version)
+            child_config = replace(self.config, cwd=snapshot)
+            child = _BuildRun(
+                config=child_config,
+                root=snapshot,
+                requested_version=self.requested_version,
+                lua_version="5.1",
+                run_sync=False,
+                run_tests=False,
+                run_check=False,
+                verify_install=self.verify_install,
+                force=False,
+                release_source=source,
+            )
+            child.load_manifest()
+            child.load_lock()
+            self.package = child.package
+            self.version = child.version
+            self.rock_version = child.rock_version
+            self.manifest = child.manifest
+            self.modules = child.modules
+            self.runtime_rocks = child.runtime_rocks
+            self.test_dependency_names = child.test_dependency_names
+            self.publishable = child.publishable
+            self.restrictions = child.restrictions
+            self.warnings = child.warnings
+            self.stages = list(child.stages)
+            self.diagnostics = list(child.diagnostics)
+            child_source = sync_project(
+                child_config,
+                root=snapshot,
+                lua_version="5.1",
+            )
+            if not child_source.ok:
+                detail = child_source.message or "Lux sync failed in release snapshot"
+                self.stage("sync", "failed", detail=detail)
+                self.problems.append(detail)
+                for diagnostic in child_source.diagnostics:
+                    self.diagnostics.append((diagnostic.level, diagnostic.code, diagnostic.message))
+                raise _BuildStop(
+                    "lux_sync_failed",
+                    detail,
+                    exit_code=child_source.exit_code or EXIT_BUILD,
+                )
+            if (snapshot / "lux.lock").read_bytes() != source.files["lux.lock"]:
+                self.stage("sync", "failed", detail="internal sync changed lux.lock")
+                self.fail(
+                    "release_lock_changed",
+                    "preparing release dependencies changed lux.lock; commit the lock change "
+                    "and tag again before releasing",
+                )
+            self.stage("sync", "passed", lua_version="5.1", lock_unchanged=True)
+            check_result = run_check(child_config)
+            if not check_result.ok:
+                detail = check_result.message or "project check failed in release snapshot"
+                self.stage("check", "failed", detail=detail)
+                self.problems.append(detail)
+                for diagnostic in check_result.diagnostics:
+                    self.diagnostics.append((diagnostic.level, diagnostic.code, diagnostic.message))
+                raise _BuildStop(
+                    "release_check_failed",
+                    detail,
+                    exit_code=check_result.exit_code or EXIT_BUILD,
+                )
+            self.stage(
+                "check",
+                "passed",
+                counts=(check_result.data or {}).get("counts"),
+            )
+            smoke_result = run_test(child_config, suite="smoke")
+            if not smoke_result.ok:
+                detail = smoke_result.message or "smoke failed in release snapshot"
+                self.stage("smoke", "failed", detail=detail)
+                self.problems.append(detail)
+                for diagnostic in smoke_result.diagnostics:
+                    self.diagnostics.append((diagnostic.level, diagnostic.code, diagnostic.message))
+                raise _BuildStop(
+                    "release_smoke_failed",
+                    detail,
+                    exit_code=smoke_result.exit_code or EXIT_TEST,
+                )
+            self.stage("smoke", "passed")
+            tests_result = run_test(child_config, suite="all")
+            if not tests_result.ok:
+                detail = tests_result.message or "tests failed in release snapshot"
+                self.stage("tests", "failed", detail=detail)
+                self.problems.append(detail)
+                for diagnostic in tests_result.diagnostics:
+                    self.diagnostics.append((diagnostic.level, diagnostic.code, diagnostic.message))
+                raise _BuildStop(
+                    "release_tests_failed",
+                    detail,
+                    exit_code=tests_result.exit_code or EXIT_TEST,
+                )
+            self.stage(
+                "tests",
+                "passed",
+                counts=(tests_result.data or {}).get("counts"),
+            )
+            rockspec_bytes = child.generate_rockspec()
+            self._merge_child_stages(child)
+            source_bytes = build_commit_source_archive(source, epoch=self._source_epoch())
+            self.stage(
+                "source_archive",
+                "passed",
+                files=sum(
+                    1
+                    for rel in source.files
+                    if rel.startswith(("lua/", "plugin/"))
+                    or (rel.startswith("doc/") and rel.endswith(".txt") and rel.count("/") == 1)
+                    or rel in {"README.md", "LICENSE", "LICENSE.md", "LICENSE.txt"}
+                ),
+            )
+            child.verify_local_install(rockspec_bytes, source_bytes)
+            self.warnings = child.warnings
+            self.diagnostics = child.diagnostics
+            self._merge_child_stages(child)
+            verification = self._release_verify(source)
+            self.verification = verification
+            try:
+                revalidate_release_source(
+                    self.config.env,
+                    self.config.tools.git,
+                    self.root,
+                    source,
+                    version,
+                )
+            except ReleaseSourceError as exc:
+                self.stage("source_tag", "failed", detail=exc.message)
+                self.fail(exc.code, exc.message)
+            lock_sha = source.lock_sha256
+            self.state["lock_sha256"] = lock_sha
+            extra_manifest = {
+                "source_mode": "git",
+                "source_tag": source.tag,
+                "source_commit": source.commit,
+                "lock": {
+                    "path": "lux.lock",
+                    "sha256": lock_sha,
+                    "unchanged": True,
+                },
+                "verification": verification,
+                "strict_release": True,
+                "lua_profile": "5.1",
+                "stages": {
+                    "validate": "passed",
+                    "sync": "passed",
+                    "check": "passed",
+                    "smoke": "passed",
+                    "tests": "passed",
+                    "rockspec": "passed",
+                    "verify": "passed",
+                },
+            }
+            self.write_dist(rockspec_bytes, source_bytes, extra_manifest=extra_manifest)
+            manifest_sha = str(self.state.get("manifest_sha256") or "")
+            return self.finish(
+                EXIT_OK,
+                (
+                    f"release build: produced {len(self.artifacts)} artifact(s) for "
+                    f"{self.package} {self.version} from {source.tag}@{source.commit[:12]} "
+                    f"in dist/ (manifest sha256 {manifest_sha[:12]}…)"
+                ),
+            )
+        except _BuildStop as exc:
+            return self.finish(exc.exit_code, f"build: {exc.message}")
+        finally:
+            if child is not None and child.isolated is not None:
+                child.isolated.cleanup()
+            if temp_root is not None:
+                shutil.rmtree(temp_root, ignore_errors=True)
+
     def execute(self) -> Result[dict[str, Any]]:
+        if self.release:
+            return self.execute_release()
         try:
             self.load_manifest()
             self.run_sync_stage()
+            self.load_lock()
             self.run_tests_stage()
             self.run_check_stage()
             try:
@@ -817,12 +1280,15 @@ def run_build(
     run_check: bool = False,
     verify_install: bool = False,
     force: bool = False,
+    release: bool = False,
 ) -> Result[dict[str, Any]]:
     """Validate project readiness and produce release artifacts in dist/.
 
     Optional stages (`--sync`, `--tests`, `--check`, `--verify-install`) are
     explicit; the default path performs static validation, rockspec generation
     and a deterministic source archive without touching the network.
+    Strict `--release` builds from a clean tagged commit snapshot and verifies
+    Git installation evidence with both plugin managers.
     """
     if lua_version not in LUA_VERSIONS:
         raise UsageError(
@@ -834,6 +1300,18 @@ def run_build(
             f"invalid release version: {version!r}",
             hint="Use a concrete release version such as 0.1.0.",
         )
+    if release:
+        if lua_version != "5.1":
+            raise UsageError(
+                "--release requires --lua-version 5.1 to match generated project runtime",
+                code="release_lua_version",
+            )
+        if run_sync:
+            raise UsageError(
+                "--release cannot be combined with --sync; the committed lock is used "
+                "in an isolated snapshot",
+                code="release_sync_conflict",
+            )
     root = _project_root(config)
     run = _BuildRun(
         config=config,
@@ -845,6 +1323,7 @@ def run_build(
         run_check=run_check,
         verify_install=verify_install,
         force=force,
+        release=release,
     )
     return run.execute()
 

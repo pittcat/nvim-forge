@@ -24,6 +24,7 @@ from nvim_forge.workflows.build import (
     resolve_existing_release_tag,
 )
 from nvim_forge.workflows.isolated_env import resolve_project_root
+from nvim_forge.workflows.sync import lock_sha256
 
 TARGETS = ("git", "luarocks")
 
@@ -124,6 +125,8 @@ def _error_result(
         "executed": False,
         "side_effects": [],
         "publish_performed": False,
+        "ready": False,
+        "blocking_reasons": [message],
     }
     if extra:
         data.update(extra)
@@ -276,6 +279,188 @@ def _targets(
     return targets, selected, blocked_error
 
 
+def _validated_verification(manifest: dict[str, Any], source_commit: str) -> tuple[bool, list[str]]:
+    problems: list[str] = []
+    verification = manifest.get("verification")
+    if not isinstance(verification, dict):
+        return False, ["release manifest is missing verification evidence"]
+    if verification.get("status") != "passed":
+        problems.append(
+            f"verification evidence status is {verification.get('status')!r}, expected 'passed'"
+        )
+    if verification.get("source") != "git":
+        problems.append("verification evidence source is not 'git'")
+    if verification.get("manager") != "all":
+        problems.append("verification evidence did not run both managers (manager != 'all')")
+    if not isinstance(verification.get("commit"), str) or (
+        verification.get("commit", "").lower() != source_commit.lower()
+    ):
+        problems.append(
+            f"verification evidence commit {verification.get('commit')!r} does not match "
+            f"source commit {source_commit}"
+        )
+    managers = verification.get("managers")
+    if not isinstance(managers, list):
+        return False, [*problems, "verification evidence is missing manager results"]
+    by_name: dict[str, dict[str, Any]] = {}
+    for item in managers:
+        if isinstance(item, dict) and isinstance(item.get("manager"), str):
+            by_name[item["manager"]] = item
+    for name in ("lazy", "vim-plug"):
+        item = by_name.get(name)
+        if item is None:
+            problems.append(f"verification evidence is missing manager {name}")
+            continue
+        if item.get("status") != "passed":
+            problems.append(f"manager {name} verification status is {item.get('status')!r}")
+        if item.get("source") != "git":
+            problems.append(f"manager {name} verification source is not 'git'")
+        commit = item.get("commit")
+        if not isinstance(commit, str) or commit.lower() != source_commit.lower():
+            problems.append(
+                f"manager {name} verification commit {commit!r} does not match "
+                f"source commit {source_commit}"
+            )
+        cleanup = item.get("cleanup")
+        if not isinstance(cleanup, dict) or cleanup.get("status") != "passed":
+            problems.append(f"manager {name} verification cleanup did not pass")
+        stages = item.get("stages")
+        if isinstance(stages, list):
+            for stage in stages:
+                if not isinstance(stage, dict) or stage.get("status") != "passed":
+                    stage_name = stage.get("name") if isinstance(stage, dict) else "unknown"
+                    problems.append(
+                        f"manager {name} verification stage {stage_name!r} is not passed"
+                    )
+    return not problems, problems
+
+
+def _assess_readiness(
+    config: AppConfig,
+    root: Path,
+    context: _PublishContext,
+    manifest: dict[str, Any] | None,
+    artifacts: list[dict[str, Any]],
+    *,
+    tag: str,
+    tag_exists: bool,
+) -> tuple[bool, list[str], dict[str, Any]]:
+    blockers: list[str] = []
+    checks: dict[str, Any] = {
+        "manifest": manifest is not None,
+        "strict_release": False,
+        "source_tag": False,
+        "head": False,
+        "lock": False,
+        "artifacts": bool(artifacts),
+        "verification": False,
+        "owner_placeholder": False,
+    }
+    if manifest is None:
+        blockers.append("dist/manifest.json is missing; run `nvim-forge build --release`")
+        return False, blockers, checks
+    if manifest.get("version") != context.version:
+        blockers.append(
+            f"artifact manifest version {manifest.get('version')!r} does not match "
+            f"publish version {context.version!r}"
+        )
+    strict = bool(manifest.get("strict_release")) and manifest.get("source_mode") == "git"
+    checks["strict_release"] = strict
+    if not strict:
+        blockers.append("build manifest was not produced by a strict `nvim-forge build --release`")
+    owner_placeholder = any(
+        warning.get("code") == "source_owner_placeholder" for warning in context.warnings
+    )
+    checks["owner_placeholder"] = owner_placeholder
+    if owner_placeholder:
+        blockers.append("lux.toml source URL still contains the OWNER placeholder")
+    if context.package and manifest.get("package") != context.package:
+        blockers.append(
+            f"artifact manifest package {manifest.get('package')!r} does not match "
+            f"lux.toml package {context.package!r}"
+        )
+
+    source_tag = manifest.get("source_tag")
+    source_commit = manifest.get("source_commit")
+    if strict and (not isinstance(source_tag, str) or not isinstance(source_commit, str)):
+        blockers.append("strict release manifest is missing source_tag/source_commit")
+    if isinstance(source_tag, str) and isinstance(source_commit, str) and source_commit:
+        git = config.tools.git
+        adapter = GitAdapter(git, env=minimal_env(config.env)) if git else None
+        if adapter is None or not adapter.is_available():
+            blockers.append("git is required to verify the local release tag and HEAD commit")
+        elif not adapter.is_repo(root):
+            blockers.append("project is not a Git repository; cannot verify release tag/HEAD")
+        else:
+            actual_tag_commit = adapter.tag_commit(root, source_tag)
+            head = adapter.rev_parse(root)
+            tag_matches = bool(
+                actual_tag_commit and actual_tag_commit.lower() == source_commit.lower()
+            )
+            head_matches = bool(head and head.lower() == source_commit.lower())
+            checks["source_tag"] = {
+                "expected": source_commit,
+                "tag": source_tag,
+                "actual_commit": actual_tag_commit,
+                "matches": tag_matches,
+                "publish_tag": tag,
+                "publish_tag_exists": tag_exists,
+            }
+            checks["head"] = {
+                "expected": source_commit,
+                "actual_commit": head,
+                "matches": head_matches,
+            }
+            if not tag_matches:
+                blockers.append(
+                    f"release tag {source_tag} does not match source commit {source_commit} "
+                    f"(actual {actual_tag_commit or 'missing'})"
+                )
+            if not head_matches:
+                blockers.append(
+                    f"current HEAD {head or 'unknown'} does not match release commit "
+                    f"{source_commit}"
+                )
+    lock = manifest.get("lock")
+    expected_lock_sha = None
+    if isinstance(lock, dict):
+        expected_lock_sha = lock.get("sha256") if isinstance(lock.get("sha256"), str) else None
+    if expected_lock_sha is None:
+        blockers.append("release manifest is missing lock evidence")
+    else:
+        actual_lock_sha = lock_sha256(root)
+        lock_matches = actual_lock_sha == expected_lock_sha
+        checks["lock"] = {
+            "expected": expected_lock_sha,
+            "actual": actual_lock_sha,
+            "matches": lock_matches,
+            "path": "lux.lock",
+        }
+        if not lock_matches:
+            blockers.append(
+                f"lux.lock sha256 mismatch: manifest {expected_lock_sha}, current "
+                f"{actual_lock_sha or 'missing'}"
+            )
+    if not artifacts:
+        blockers.append("verified dist/ artifacts are missing")
+    verification_ok, verification_problems = (
+        _validated_verification(manifest, source_commit)
+        if isinstance(source_commit, str)
+        else (False, ["release manifest is missing source_commit"])
+    )
+    checks["verification"] = verification_ok
+    if not verification_ok:
+        blockers.extend(verification_problems or ["verification evidence is invalid"])
+    stages = manifest.get("stages")
+    if isinstance(stages, dict):
+        for name, status in sorted(stages.items()):
+            if status != "passed":
+                blockers.append(f"release stage {name!r} is {status!r}, not 'passed'")
+    elif strict:
+        blockers.append("release manifest is missing required stage evidence")
+    return not blockers, blockers, checks
+
+
 def run_publish(
     config: AppConfig,
     *,
@@ -334,6 +519,23 @@ def run_publish(
     commands = _planned_commands(
         context, selected, artifacts, manifest, tag=tag, tag_exists=tag_exists
     )
+    ready, blocking_reasons, checks = _assess_readiness(
+        config,
+        root,
+        context,
+        manifest,
+        artifacts,
+        tag=tag,
+        tag_exists=tag_exists,
+    )
+    release_evidence = {
+        "source_mode": manifest.get("source_mode") if manifest else None,
+        "source_tag": manifest.get("source_tag") if manifest else None,
+        "source_commit": manifest.get("source_commit") if manifest else None,
+        "strict_release": bool(manifest.get("strict_release")) if manifest else False,
+        "lock": manifest.get("lock") if manifest else None,
+        "verification": manifest.get("verification") if manifest else None,
+    }
     data: dict[str, Any] = {
         "mode": mode,
         "project_root": str(root),
@@ -354,6 +556,15 @@ def run_publish(
         "requires_confirmation": True,
         "credentials_required": ["LUAROCKS_API_KEY"] if "luarocks" in selected else [],
         "warnings": context.warnings,
+        "ready": ready,
+        "blocking_reasons": blocking_reasons,
+        "checks": checks,
+        "source_mode": release_evidence["source_mode"],
+        "source_tag": release_evidence["source_tag"],
+        "source_commit": release_evidence["source_commit"],
+        "lock": release_evidence["lock"],
+        "verification": release_evidence["verification"],
+        "evidence": release_evidence,
     }
     if execute:
         if not confirm:
@@ -389,9 +600,15 @@ def run_publish(
         message=(
             f"publish dry-run for {context.package} {context.version}: "
             f"{len(commands)} planned command(s), {len(artifacts)} artifact(s); "
-            "no commands executed"
+            f"ready={'yes' if ready else 'no'}; no commands executed"
         ),
     )
+    if not ready:
+        result.add_diagnostic(
+            "warning",
+            "publish_not_ready",
+            "; ".join(blocking_reasons[:5]) + (" ..." if len(blocking_reasons) > 5 else ""),
+        )
     for level, code, message in context.diagnostics:
         result.add_diagnostic(level, code, message)
     return result

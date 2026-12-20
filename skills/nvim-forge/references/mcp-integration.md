@@ -8,7 +8,8 @@
   `[mcp_servers.nvim] command = "nvim-mcp"`, `args = ["--connect", "auto"]`.
 - Project skills installed by the real executable into `.agents/skills` and
   `.claude/skills` using `nvim-mcp skills install --dir ...` (all nine upstream
-  skills, 33 files each, including shared references expanded). Both trees are
+  skills and every referenced resource file, including shared references
+  expanded). Both trees are
   verified identical; no `nvim-forge` skill is added to projects.
 - Precheck requires compatible `nvim-mcp >= 0.7.2` with `skills` subcommand;
   missing/incompatible fails default generation with guidance to install,
