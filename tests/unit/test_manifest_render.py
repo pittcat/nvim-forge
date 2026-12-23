@@ -167,8 +167,8 @@ def test_debugging_rules_cover_mcp_trust_fallback_and_cleanup(template_id: str) 
     assert "`create` may differ only in `action`" in compact
     assert "confirmation_required" in compact
     assert "Never retry blindly" in compact
-    assert "never present a run against the control file" in compact
-    assert "Project-locked suite" in compact
+    assert "never present a run against that older source" in compact
+    assert "project-locked suite" in compact
     assert "mini.nvim` v0.18.0" in compact
     assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in compact
     assert "runner_invalid" in compact
@@ -176,7 +176,7 @@ def test_debugging_rules_cover_mcp_trust_fallback_and_cleanup(template_id: str) 
     assert "still means MCP suite verification is not verified" in compact
     assert "failing project test must remain a failure" in compact
     assert "cleanup.process_reaped" in compact and "cleanup.directory_removed" in compact
-    assert "`list` can be empty" in compact
+    assert "`list` is empty" in compact
     assert "unknown experiment" in compact
     assert "private_root" in compact
     assert "same name or id" in compact

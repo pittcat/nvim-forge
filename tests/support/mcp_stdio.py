@@ -1,4 +1,4 @@
-"""Minimal local MCP stdio client used by tests to drive the real nvim-mcp binary."""
+"""Minimal local MCP stdio client used by tests to drive the real nvim-pilot binary."""
 
 from __future__ import annotations
 
@@ -99,11 +99,11 @@ class McpStdioClient:
                 if self.process.poll() is not None:
                     tail = self.stderr_text[-1000:]
                     raise RuntimeError(
-                        f"nvim-mcp exited with code {self.process.returncode}: {tail}"
+                        f"nvim-pilot exited with code {self.process.returncode}: {tail}"
                     ) from None
                 continue
             if line is None:
-                raise RuntimeError(f"nvim-mcp stdout closed: {self.stderr_text[-1000:]}")
+                raise RuntimeError(f"nvim-pilot stdout closed: {self.stderr_text[-1000:]}")
             try:
                 message = json.loads(line)
             except json.JSONDecodeError:

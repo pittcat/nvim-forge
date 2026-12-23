@@ -14,7 +14,7 @@ from typing import Any
 
 from nvim_forge import project as project_module
 from nvim_forge.adapters import GitAdapter, NeovimAdapter, minimal_env
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
 from nvim_forge.adapters.versions import parse_version, version_at_least
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
@@ -190,7 +190,7 @@ def run_new(
     base = path if path is not None else config.cwd
     target = resolve_target_directory(base, name)
     nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
-    mcp_adapter = None if no_mcp else mcp.precheck_nvim_mcp(config)
+    mcp_adapter = None if no_mcp else mcp.precheck_nvim_pilot(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
 
@@ -532,7 +532,7 @@ def run_init(
     metadata_conflicts = list(selection.conflicts)
     manifest = load_template(template_id)
     nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
-    mcp_adapter = None if no_mcp else mcp.precheck_nvim_mcp(config)
+    mcp_adapter = None if no_mcp else mcp.precheck_nvim_pilot(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
 
@@ -622,7 +622,7 @@ def run_init(
                         {
                             "path": rel_path,
                             "kind": "skill_conflict",
-                            "message": "existing skill file differs from nvim-mcp embedded copy",
+                            "message": "existing skill file differs from nvim-pilot embedded copy",
                         }
                     )
             skill_creates[rel] = list(plan.creates)
@@ -711,7 +711,7 @@ def run_init(
                             combined = f"{result.stdout}\n{result.stderr}".lower()
                             if result.returncode == 1 and "conflict" in combined:
                                 raise ScaffoldConflictError(
-                                    f"nvim-mcp reported conflicting files under {rel}",
+                                    f"nvim-pilot reported conflicting files under {rel}",
                                     details={
                                         "conflicts": [{"path": rel, "kind": "skill_conflict"}]
                                     },

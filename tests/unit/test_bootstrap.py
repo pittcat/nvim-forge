@@ -53,7 +53,7 @@ def test_bootstrap_dry_run_plan_writes_nothing(tmp_path: Path) -> None:
     assert tools["lx"]["sha256"] == asset[1]
     assert tools["nvim"]["installable"] is False
     assert tools["stylua"]["required"] is False
-    assert tools["nvim-mcp"]["status"] == "missing"
+    assert tools["nvim-pilot"]["status"] == "missing"
     assert "missing:" in (result.message or "")
     assert list(tmp_path.iterdir()) == []
 

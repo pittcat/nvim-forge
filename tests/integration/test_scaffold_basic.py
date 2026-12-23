@@ -17,10 +17,10 @@ from nvim_forge.adapters import (
     CommandResult,
     CommandRunner,
     LuxAdapter,
-    NvimMcpAdapter,
+    NvimPilotAdapter,
     minimal_env,
 )
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.real_tools
 @pytest.fixture()
 def tool_paths() -> dict[str, str]:
     paths: dict[str, str] = {}
-    for key, name in (("nvim", "nvim"), ("lx", "lx"), ("git", "git"), ("nvim_mcp", "nvim-mcp")):
+    for key, name in (("nvim", "nvim"), ("lx", "lx"), ("git", "git"), ("nvim_pilot", "nvim-pilot")):
         found = shutil.which(name)
         if not found:
             pytest.skip(f"required real tool not available on PATH: {name}")
@@ -64,7 +64,7 @@ def _config(
             nvim=tool_paths["nvim"],
             lx=tool_paths["lx"],
             git=tool_paths["git"],
-            nvim_mcp=tool_paths["nvim_mcp"] if with_mcp else None,
+            nvim_pilot=tool_paths["nvim_pilot"] if with_mcp else None,
         ),
     )
 
@@ -176,9 +176,9 @@ def test_new_default_generates_verified_basic_project(
 
     claude_config = json.loads((target / ".mcp.json").read_text(encoding="utf-8"))
     server = claude_config["mcpServers"]["nvim"]
-    assert server == {"type": "stdio", "command": "nvim-mcp", "args": ["--connect", "auto"]}
+    assert server == {"type": "stdio", "command": "nvim-pilot", "args": ["--connect", "auto"]}
     codex_config = tomllib.loads((target / ".codex/config.toml").read_text(encoding="utf-8"))
-    assert codex_config["mcp_servers"]["nvim"]["command"] == "nvim-mcp"
+    assert codex_config["mcp_servers"]["nvim"]["command"] == "nvim-pilot"
     assert codex_config["mcp_servers"]["nvim"]["args"] == ["--connect", "auto"]
     agents_hashes = expected_skill_hashes(target / ".agents/skills")
     claude_hashes = expected_skill_hashes(target / ".claude/skills")
@@ -347,7 +347,7 @@ def test_no_mcp_generation_then_init_fills_mcp(tmp_path: Path, tool_paths: dict[
     assert all(item["status"] in {"unchanged", "preserved"} for item in again.data["files"])
 
 
-def test_missing_nvim_mcp_precheck_blocks_default_new(
+def test_missing_nvim_pilot_precheck_blocks_default_new(
     tmp_path: Path, tool_paths: dict[str, str]
 ) -> None:
     empty_bin = tmp_path / "empty-bin"
@@ -355,7 +355,7 @@ def test_missing_nvim_mcp_precheck_blocks_default_new(
     config = _config(tmp_path, tool_paths, path_env=str(empty_bin), with_mcp=False)
     with pytest.raises(EnvironmentProblemError) as excinfo:
         run_new(config, name="needsmcp.nvim", path=tmp_path)
-    assert excinfo.value.code == "nvim_mcp_unavailable"
+    assert excinfo.value.code == "nvim_pilot_unavailable"
     assert "--no-mcp" in (excinfo.value.hint or "")
     assert not (tmp_path / "needsmcp.nvim").exists()
 
@@ -466,12 +466,12 @@ def test_init_existing_project_preserves_business_and_merges_configs(
 
     claude_config = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
     assert claude_config["mcpServers"]["other"]["command"] == "other-server"
-    assert claude_config["mcpServers"]["nvim"]["command"] == "nvim-mcp"
+    assert claude_config["mcpServers"]["nvim"]["command"] == "nvim-pilot"
     codex_text = (project / ".codex" / "config.toml").read_text(encoding="utf-8")
     assert "# keep this comment" in codex_text
     codex_data = tomllib.loads(codex_text)
     assert codex_data["mcp_servers"]["other"]["command"] == "other-server"
-    assert codex_data["mcp_servers"]["nvim"]["command"] == "nvim-mcp"
+    assert codex_data["mcp_servers"]["nvim"]["command"] == "nvim-pilot"
     assert expected_skill_hashes(project / ".agents/skills")
     assert expected_skill_hashes(project / ".claude/skills")
     assert third_party.is_file()
@@ -524,7 +524,7 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
     assert _snapshot(bad_toml) == before_toml
 
     skill_conflict = tmp_path / "skillconflict.nvim"
-    skill_file = skill_conflict / ".agents" / "skills" / "nvim-mcp" / "SKILL.md"
+    skill_file = skill_conflict / ".agents" / "skills" / "nvim-pilot" / "SKILL.md"
     skill_file.parent.mkdir(parents=True)
     skill_file.write_text("# locally changed skill\n", encoding="utf-8")
     before_skill = _snapshot(skill_conflict)
@@ -532,7 +532,7 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
         run_init(config, path=skill_conflict)
     conflicts4 = excinfo4.value.details["conflicts"]
     assert any(
-        c["kind"] == "skill_conflict" and c["path"].endswith("nvim-mcp/SKILL.md")
+        c["kind"] == "skill_conflict" and c["path"].endswith("nvim-pilot/SKILL.md")
         for c in conflicts4
     )
     assert _snapshot(skill_conflict) == before_skill
@@ -571,10 +571,10 @@ def test_init_rolls_back_when_second_skill_dir_install_fails(
     custom = project / "lua" / "rollback" / "init.lua"
     custom.write_text("return {}\n", encoding="utf-8")
     before = _snapshot(project)
-    original = NvimMcpAdapter.install_skills
+    original = NvimPilotAdapter.install_skills
 
     def failing_install(
-        self: NvimMcpAdapter,
+        self: NvimPilotAdapter,
         directory: str | os.PathLike[str],
         *,
         names: Sequence[str] | None = None,
@@ -583,13 +583,13 @@ def test_init_rolls_back_when_second_skill_dir_install_fails(
     ) -> CommandResult:
         if str(directory).endswith(".claude/skills") and not dry_run:
             return CommandResult(
-                argv=("nvim-mcp",),
+                argv=("nvim-pilot",),
                 returncode=1,
                 stderr="simulated second directory failure",
             )
         return original(self, directory, names=names, dry_run=dry_run, force=force)
 
-    monkeypatch.setattr(NvimMcpAdapter, "install_skills", failing_install)
+    monkeypatch.setattr(NvimPilotAdapter, "install_skills", failing_install)
     config = _config(tmp_path, tool_paths)
     with pytest.raises(EnvironmentProblemError):
         run_init(config, path=project)

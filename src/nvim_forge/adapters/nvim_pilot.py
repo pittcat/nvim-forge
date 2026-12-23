@@ -1,4 +1,4 @@
-"""nvim-mcp adapter: binary detection and embedded skills management."""
+"""nvim-pilot adapter: binary detection and embedded skills management."""
 
 from __future__ import annotations
 
@@ -13,19 +13,20 @@ from typing import Any
 from nvim_forge.adapters.base import Adapter, CommandResult
 from nvim_forge.adapters.runner import CommandRunner
 from nvim_forge.adapters.versions import format_version, parse_version, version_at_least
-from nvim_forge.config import ENV_NVIM_MCP
+from nvim_forge.config import ENV_NVIM_PILOT
 
-TESTED_VERSION = (0, 7, 2)
-MINIMUM_VERSION = (0, 7, 2)
+TESTED_VERSION = (0, 8, 0)
+MINIMUM_VERSION = (0, 8, 0)
 
-# Verified against nvim-mcp 0.7.2 `skills list`.
+# Verified against nvim-pilot 0.8.0-rc.1 `skills list`.
 RESOURCE_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])((?:references|templates)/[A-Za-z0-9_.-]+)")
 HELPER_FILE_RE = re.compile(r"`(lint_rules\.py|templates\.json)`")
 EXPECTED_SKILLS: tuple[str, ...] = (
-    "nvim-mcp",
+    "nvim-pilot",
     "nvim-context",
     "nvim-debug",
     "nvim-plugin-dev",
+    "nvim-theme-dev",
     "nvim-config-fix",
     "nvim-lsp-debug",
     "nvim-performance",
@@ -47,7 +48,7 @@ def required_skill_resources(skill_dir: Path) -> list[str]:
     """Return referenced resource files that must exist beside SKILL.md.
 
     The check follows references declared by the skill text so a same-version
-    nvim-mcp update that adds more reference files continues to pass, while a
+    nvim-pilot update that adds more reference files continues to pass, while a
     missing SKILL.md or referenced resource fails validation.
     """
     skill_md = skill_dir / "SKILL.md"
@@ -133,9 +134,9 @@ def parse_install_output(
     )
 
 
-class NvimMcpAdapter(Adapter):
-    name = "nvim-mcp"
-    binary_name = "nvim-mcp"
+class NvimPilotAdapter(Adapter):
+    name = "nvim-pilot"
+    binary_name = "nvim-pilot"
 
     def __init__(
         self,
@@ -153,7 +154,7 @@ class NvimMcpAdapter(Adapter):
     def resolved_executable(self) -> str | None:
         if self._explicit:
             return self._explicit
-        override = self._env.get(ENV_NVIM_MCP)
+        override = self._env.get(ENV_NVIM_PILOT)
         if override:
             return override
         return shutil.which(self.binary_name, path=self._env.get("PATH", ""))
@@ -176,7 +177,7 @@ class NvimMcpAdapter(Adapter):
             return CommandResult(
                 argv=(self.binary_name, *args),
                 returncode=127,
-                stderr="nvim-mcp executable not found in PATH",
+                stderr="nvim-pilot executable not found in PATH",
                 failure_kind="missing_executable",
             )
         return self.runner.run(
@@ -206,7 +207,7 @@ class NvimMcpAdapter(Adapter):
         if not version_at_least(parsed, MINIMUM_VERSION):
             return (
                 False,
-                f"nvim-mcp {format_version(parsed)} is older than tested minimum "
+                f"nvim-pilot {format_version(parsed)} is older than tested minimum "
                 f"{format_version(MINIMUM_VERSION)}",
             )
         return True, None
@@ -264,7 +265,7 @@ class NvimMcpAdapter(Adapter):
 
     @staticmethod
     def static_check_skills_dir(directory: Path) -> dict[str, Any]:
-        """Static completeness check used when nvim-mcp is unavailable."""
+        """Static completeness check used when nvim-pilot is unavailable."""
         missing_dirs: list[str] = []
         missing_skill_md: list[str] = []
         missing_resources: list[str] = []

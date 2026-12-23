@@ -28,10 +28,10 @@ and libraries; they are not vendored into this repository unless noted.
 | mini.nvim | MIT | pinned test-only Lua dependency in generated projects (`v0.18.0`), fetched by Lux on demand; not bundled in Forge distributions |
 | morph.nvim | MIT | pinned runtime Git dependency for the `tui` template (`v0.2.4`), fetched by Lux in generated projects only; not bundled and not LuaRocks publishable |
 | Lua 5.1 / LuaJIT | MIT | optional standalone spec / Neovim Lua runtime; not bundled |
-| nvim-mcp | Apache-2.0 (runtime executable; not bundled) | optional project MCP configuration, project skills installation, and debug workflow |
+| nvim-pilot | Apache-2.0 (runtime executable; not bundled) | optional project MCP configuration, project skills installation, and debug workflow |
 | StyLua | MPL-2.0 | optional formatter, invoked as external executable; not bundled |
 | Selene | MPL-2.0 | optional linter, invoked as external executable; not bundled |
 
 `nvim-forge` does not redistribute binary builds of Neovim, Lux, StyLua,
-nvim-mcp or any Lua third-party library. Generated projects record their own
+nvim-pilot or any Lua third-party library. Generated projects record their own
 pinned dependency versions in `lux.toml` / `lux.lock`.

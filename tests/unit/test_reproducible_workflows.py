@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from nvim_forge.adapters import CommandRunner, minimal_env
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, NvimMcpAdapter
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, NvimPilotAdapter
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import (
     EXIT_ENVIRONMENT,
@@ -86,7 +86,7 @@ print("ok")
     config = AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=None, lx=str(lx), git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=None, lx=str(lx), git=None, nvim_pilot=None),
     )
     first = run_sync(config)
     assert first.ok
@@ -114,7 +114,7 @@ print("ok")
     missing = AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=None, lx=None, git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=None, lx=None, git=None, nvim_pilot=None),
     )
     with pytest.raises(EnvironmentProblemError) as excinfo2:
         run_sync(missing)
@@ -209,7 +209,7 @@ print("ok")
     config = AppConfig(
         cwd=project,
         env={"PATH": "", "HOME": str(home)},
-        tools=ToolPaths(nvim=str(launcher), lx=str(lx), git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=str(launcher), lx=str(lx), git=None, nvim_pilot=None),
     )
     result = run_doctor(config)
     assert result.exit_code == EXIT_ENVIRONMENT
@@ -259,7 +259,7 @@ sys.exit(1)
         return AppConfig(
             cwd=project,
             env=base_env,
-            tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_mcp=None),
+            tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_pilot=None),
         )
 
     passed = run_test(config("ok"), suite="smoke")
@@ -289,10 +289,10 @@ def test_mcp_static_resources_accept_extras_and_reject_missing_reference(tmp_pat
         (directory / "references" / "guide.md").write_text("guide\n", encoding="utf-8")
     extra = skills / EXPECTED_SKILLS[0] / "references" / "extra.md"
     extra.write_text("extra\n", encoding="utf-8")
-    ok = NvimMcpAdapter.static_check_skills_dir(skills)
+    ok = NvimPilotAdapter.static_check_skills_dir(skills)
     assert ok["complete"] is True
     (skills / EXPECTED_SKILLS[0] / "references" / "guide.md").unlink()
-    missing = NvimMcpAdapter.static_check_skills_dir(skills)
+    missing = NvimPilotAdapter.static_check_skills_dir(skills)
     assert missing["complete"] is False
     assert any("guide.md" in item for item in missing["missing_resources"])
 
@@ -526,7 +526,7 @@ def test_publish_readiness_requires_strict_manifest_and_rechecks_tag_and_lock(
     config = AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=None, lx=None, git=git, nvim_mcp=None),
+        tools=ToolPaths(nvim=None, lx=None, git=git, nvim_pilot=None),
     )
     ready = run_publish(config)
     assert ready.exit_code == EXIT_OK
@@ -701,7 +701,7 @@ def test_strict_release_build_uses_snapshot_and_records_evidence(
     config = AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=shutil.which("nvim"), lx=None, git=git, nvim_mcp=None),
+        tools=ToolPaths(nvim=shutil.which("nvim"), lx=None, git=git, nvim_pilot=None),
     )
     result = build_mod.run_build(config, release=True)
     assert result.exit_code == EXIT_OK, result.message

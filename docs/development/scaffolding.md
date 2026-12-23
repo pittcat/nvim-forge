@@ -14,14 +14,14 @@
    residue are rejected, line endings are LF with a single trailing newline.
 4. Structural validation: generated JSON/TOML must parse.
 5. Preconditions: Neovim >= 0.10 with LuaJIT (real syntax validation via
-   `loadfile`) and, unless `--no-mcp`, a compatible `nvim-mcp >= 0.7.2` with
+   `loadfile`) and, unless `--no-mcp`, a compatible `nvim-pilot >= 0.8.0` with
    the `skills` subcommand.
 6. `new`: render/write to a staging directory in the target parent, install
    MCP configs and skills in staging, verify both skill trees, rename staging
    to the final target, then best-effort `git init`. Any failure removes the
    staging directory, leaving no half project.
 7. `init`: build a plan (create / unchanged / preserved / conflict / config
-   update), precheck MCP skills with `nvim-mcp skills install --dry-run`, then
+   update), precheck MCP skills with `nvim-pilot skills install --dry-run`, then
    apply inside a transaction that restores modified configs and removes
    created files/dirs/skill files on failure.
 
@@ -56,10 +56,10 @@ symlinked escape components are rejected by `paths.py`.
   preserved, the `nvim` server entry is appended if missing, an identical
   entry is `unchanged`, and a different `nvim` entry or unparseable file is a
   `config_conflict` that stops init.
-- Project skills are installed with `nvim-mcp skills install --dir ...` (never
+- Project skills are installed with `nvim-pilot skills install --dir ...` (never
   copied from a source checkout). Pre-existing conflicts reported by the
   dry-run are `skill_conflict`s that stop init; third-party skills are
-  preserved; both skill trees must contain identical nvim-mcp-managed content
+  preserved; both skill trees must contain identical nvim-pilot-managed content
   before init succeeds.
 - No `--force` option exists. A failed apply rolls back its changes.
 
@@ -67,8 +67,8 @@ symlinked escape components are rejected by `paths.py`.
 
 Default `new`/`init` register the same local stdio server in both clients:
 
-- `.mcp.json`: `mcpServers.nvim = {"type": "stdio", "command": "nvim-mcp", "args": ["--connect", "auto"]}`
-- `.codex/config.toml`: `[mcp_servers.nvim] command = "nvim-mcp"`, `args = ["--connect", "auto"]`
+- `.mcp.json`: `mcpServers.nvim = {"type": "stdio", "command": "nvim-pilot", "args": ["--connect", "auto"]}`
+- `.codex/config.toml`: `[mcp_servers.nvim] command = "nvim-pilot"`, `args = ["--connect", "auto"]`
 
 Only the PATH command is stored (no personal absolute paths or credentials).
 Client project trust/approval is never written automatically; results include

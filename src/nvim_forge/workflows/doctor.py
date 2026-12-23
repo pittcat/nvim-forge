@@ -14,7 +14,7 @@ from nvim_forge.adapters import (
     GitAdapter,
     LuxAdapter,
     NeovimAdapter,
-    NvimMcpAdapter,
+    NvimPilotAdapter,
     minimal_env,
 )
 from nvim_forge.config import AppConfig
@@ -86,7 +86,7 @@ def _project_client_configs(root: Path) -> dict[str, Any]:
             data = json.loads(claude_path.read_text(encoding="utf-8"))
             servers = data.get("mcpServers") if isinstance(data, dict) else None
             server = servers.get("nvim") if isinstance(servers, dict) else None
-            if isinstance(server, dict) and server.get("command") == "nvim-mcp":
+            if isinstance(server, dict) and server.get("command") == "nvim-pilot":
                 claude = {
                     "path": ".mcp.json",
                     "status": "ok",
@@ -100,7 +100,7 @@ def _project_client_configs(root: Path) -> dict[str, Any]:
                     "path": ".mcp.json",
                     "status": "invalid",
                     "server": None,
-                    "detail": "mcpServers.nvim.command must be 'nvim-mcp'",
+                    "detail": "mcpServers.nvim.command must be 'nvim-pilot'",
                 }
         except (OSError, json.JSONDecodeError) as exc:
             claude = {
@@ -116,7 +116,7 @@ def _project_client_configs(root: Path) -> dict[str, Any]:
             data = tomllib.loads(codex_path.read_text(encoding="utf-8"))
             servers = data.get("mcp_servers")
             server = servers.get("nvim") if isinstance(servers, dict) else None
-            if isinstance(server, dict) and server.get("command") == "nvim-mcp":
+            if isinstance(server, dict) and server.get("command") == "nvim-pilot":
                 codex = {
                     "path": ".codex/config.toml",
                     "status": "ok",
@@ -130,7 +130,7 @@ def _project_client_configs(root: Path) -> dict[str, Any]:
                     "path": ".codex/config.toml",
                     "status": "invalid",
                     "server": None,
-                    "detail": "mcp_servers.nvim.command must be 'nvim-mcp'",
+                    "detail": "mcp_servers.nvim.command must be 'nvim-pilot'",
                 }
         except (OSError, tomllib.TOMLDecodeError) as exc:
             codex = {
@@ -145,14 +145,14 @@ def _project_client_configs(root: Path) -> dict[str, Any]:
 def _inspect_skills_dir(
     root: Path,
     relative: str,
-    adapter: NvimMcpAdapter,
-    nvim_mcp_skills_supported: bool,
+    adapter: NvimPilotAdapter,
+    nvim_pilot_skills_supported: bool,
 ) -> dict[str, Any]:
     directory = root / relative
     if not directory.is_dir():
         return {"path": relative, "status": "missing", "complete": False, "method": "none"}
-    static = NvimMcpAdapter.static_check_skills_dir(directory)
-    if nvim_mcp_skills_supported:
+    static = NvimPilotAdapter.static_check_skills_dir(directory)
+    if nvim_pilot_skills_supported:
         plan = adapter.inspect_skills_dir(directory)
         if plan.conflicts:
             status = "conflict"
@@ -166,7 +166,7 @@ def _inspect_skills_dir(
             "path": relative,
             "status": status,
             "complete": status == "complete",
-            "method": "nvim-mcp-dry-run",
+            "method": "nvim-pilot-dry-run",
             "missing_files": list(plan.creates),
             "conflicts": list(plan.conflicts),
             "missing_resources": static["missing_resources"],
@@ -184,8 +184,8 @@ def _inspect_skills_dir(
 
 def _project_section(
     root: Path,
-    adapter: NvimMcpAdapter,
-    nvim_mcp_skills_supported: bool,
+    adapter: NvimPilotAdapter,
+    nvim_pilot_skills_supported: bool,
 ) -> dict[str, Any]:
     detected = (
         (root / "lux.toml").is_file()
@@ -207,9 +207,9 @@ def _project_section(
         return section
     section["client_configs"] = _project_client_configs(root)
     section["skills"] = {
-        "agents": _inspect_skills_dir(root, ".agents/skills", adapter, nvim_mcp_skills_supported),
+        "agents": _inspect_skills_dir(root, ".agents/skills", adapter, nvim_pilot_skills_supported),
         "claude_code": _inspect_skills_dir(
-            root, ".claude/skills", adapter, nvim_mcp_skills_supported
+            root, ".claude/skills", adapter, nvim_pilot_skills_supported
         ),
     }
     return section
@@ -366,13 +366,13 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         if info["status"] == "missing":
             diag("warning", f"{name}_missing", f"optional tool missing: {name} ({advice})")
 
-    # --- nvim-mcp section (does not fail plain doctor when absent) ---
-    mcp_adapter = NvimMcpAdapter(config.tools.nvim_mcp, env=probe_env, runner=runner)
+    # --- nvim-pilot section (does not fail plain doctor when absent) ---
+    mcp_adapter = NvimPilotAdapter(config.tools.nvim_pilot, env=probe_env, runner=runner)
     mcp_info: dict[str, Any]
     skills_supported = False
     if not mcp_adapter.is_available():
         mcp_info = {
-            "name": "nvim-mcp",
+            "name": "nvim-pilot",
             "required": False,
             "status": "missing",
             "available": False,
@@ -381,11 +381,11 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
             "skills_subcommand": False,
             "skills": [],
             "advice": (
-                "Install nvim-mcp >= 0.7.2 for automatic project client config and skills. "
+                "Install nvim-pilot >= 0.8.0 for automatic project client config and skills. "
                 "Plain native checks work without it; new/init require it unless --no-mcp."
             ),
         }
-        diag("warning", "nvim_mcp_missing", mcp_info["advice"])
+        diag("warning", "nvim_pilot_missing", mcp_info["advice"])
     else:
         compatible, reason = mcp_adapter.compatibility()
         supported, support_error = mcp_adapter.skills_supported()
@@ -397,11 +397,11 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         status = "ok" if compatible and supported else "incompatible"
         advice = None
         if not compatible:
-            advice = reason or "Upgrade nvim-mcp."
+            advice = reason or "Upgrade nvim-pilot."
         elif not supported:
-            advice = support_error or "nvim-mcp skills subcommand is unavailable."
+            advice = support_error or "nvim-pilot skills subcommand is unavailable."
         mcp_info = {
-            "name": "nvim-mcp",
+            "name": "nvim-pilot",
             "required": False,
             "status": status,
             "available": True,
@@ -413,7 +413,7 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
             "advice": advice,
         }
         if status != "ok":
-            diag("warning", "nvim_mcp_incompatible", f"nvim-mcp issue: {advice}")
+            diag("warning", "nvim_pilot_incompatible", f"nvim-pilot issue: {advice}")
 
     project_info = _project_section(config.cwd, mcp_adapter, skills_supported)
 
@@ -428,13 +428,13 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         },
         "native_tools": {"nvim": nvim_info, "lx": lx_info, "git": git_info},
         "optional_tools": optional_tools,
-        "nvim_mcp": mcp_info,
+        "nvim_pilot": mcp_info,
         "project": project_info,
         "required_ok": required_ok,
         "tested_tool_versions": {
             "nvim": "0.13.0-dev (local), minimum 0.10.0",
             "lux": "0.55.10",
-            "nvim-mcp": "0.7.2",
+            "nvim-pilot": "0.8.0",
         },
     }
     result = Result(
@@ -451,7 +451,7 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         + (f" ({lx_info.get('version')})" if lx_info.get("version") else "")
         + (f" at {lx_info.get('path')}" if lx_info.get("path") else ""),
         f"git: {git_info['status']}",
-        f"nvim-mcp: {mcp_info['status']}"
+        f"nvim-pilot: {mcp_info['status']}"
         + (f" ({mcp_info.get('version')})" if mcp_info.get("version") else "")
         + (f" skills={'ok' if skills_supported else 'unavailable'}"),
         "optional: "

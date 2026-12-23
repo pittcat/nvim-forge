@@ -4,7 +4,7 @@
 `description`, `capabilities`, `requirements`, public `features`, `rules` and
 generated file manifest. All templates share the same project-level contract:
 `AGENTS.md` + `CLAUDE.md` (identical content pointing to `.agents/rules/`),
-local project skills via `nvim-mcp` (`.agents/skills/`, `.claude/skills/`),
+local project skills via `nvim-pilot` (`.agents/skills/`, `.claude/skills/`),
 `.mcp.json` + `.codex/config.toml` (unless `--no-mcp`), native `lux.toml` /
 `lux.lock`, `tests/minimal_init.lua`, `scripts/test.lua`, `scripts/dev.lua`,
 `doc/<namespace>.txt`, and no project-level `nvim-forge` skill. Generated
@@ -23,7 +23,7 @@ explicit `--template`.
 - Shared Python layers reused by all templates: manifest loading/validation,
   Jinja2 `StrictUndefined` rendering with path/residue checks, LuaJIT syntax
   validation via Neovim, atomic `new`, transactional `init`, MCP config
-  merging + nvim-mcp skills installation, isolated runtime environment, test
+  merging + nvim-pilot skills installation, isolated runtime environment, test
   runner/JSON report, check/fmt/docs workflows.
 
 ## Template matrix
@@ -113,7 +113,7 @@ Feature flags exposed via `templates --json` (`features` field):
 Every template generates `.agents/rules/interactive-testing.md` and lists it
 in `templates --json` `rules`; both `AGENTS.md` and `CLAUDE.md` reference it,
 and `rule_testing.md`/`rule_debugging.md` link to the shared workflow. The rule
-covers choosing between mini.test, trusted nvim-mcp checks and real terminal
+covers choosing between mini.test, trusted nvim-pilot checks and real terminal
 verification; reproducing before fixing with recorded steps and terminal size;
 sending real keys instead of Lua callbacks; bounded waits and hit-enter prompt
 handling; isolated `scripts/dev.lua` sessions and cleanup on success, failure,

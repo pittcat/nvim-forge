@@ -12,9 +12,9 @@ from nvim_forge.adapters.base import CommandResult
 from nvim_forge.adapters.git import GitAdapter
 from nvim_forge.adapters.lux import LuxAdapter
 from nvim_forge.adapters.neovim import NeovimAdapter, classify_native_load_error
-from nvim_forge.adapters.nvim_mcp import (
+from nvim_forge.adapters.nvim_pilot import (
     EXPECTED_SKILLS,
-    NvimMcpAdapter,
+    NvimPilotAdapter,
     parse_install_output,
     parse_skills_list,
 )
@@ -64,7 +64,7 @@ class RecordingRunner(CommandRunner):
 
 def test_version_parsing() -> None:
     assert parse_version("lux-cli 0.55.10") == (0, 55, 10)
-    assert parse_version("nvim-mcp 0.7.2 (sha:abc)") == (0, 7, 2)
+    assert parse_version("nvim-pilot 0.8.0 (sha:abc)") == (0, 8, 0)
     assert parse_version("NVIM v0.13.0-dev") == (0, 13, 0)
     assert parse_version("no digits here") is None
     assert version_at_least((0, 55, 10), (0, 55, 10))
@@ -295,7 +295,7 @@ def test_git_adapter_missing_executable() -> None:
     assert result.failure_kind == "missing_executable"
 
 
-# --- NvimMcpAdapter ---
+# --- NvimPilotAdapter ---
 
 
 SKILLS_LIST_OUTPUT = "\n".join(f"{name}\tsome description" for name in EXPECTED_SKILLS) + "\n"
@@ -311,39 +311,39 @@ def test_parse_skills_list() -> None:
 def test_parse_install_output_counts_and_conflict() -> None:
     output = (
         "skills directory: /tmp/dir\n"
-        "create    /tmp/dir/nvim-mcp/SKILL.md\n"
+        "create    /tmp/dir/nvim-pilot/SKILL.md\n"
         "skip      /tmp/dir/nvim-debug/SKILL.md\n"
         "conflict  /tmp/dir/nvim-context/SKILL.md\n"
         "summary: 1 create, 0 replace, 1 skip, 1 conflict\n"
     )
     plan = parse_install_output("/tmp/dir", output, 1, "boom")
-    assert plan.creates == ("/tmp/dir/nvim-mcp/SKILL.md",)
+    assert plan.creates == ("/tmp/dir/nvim-pilot/SKILL.md",)
     assert plan.skips == ("/tmp/dir/nvim-debug/SKILL.md",)
     assert plan.conflicts == ("/tmp/dir/nvim-context/SKILL.md",)
     assert not plan.complete
 
 
-def test_nvim_mcp_adapter_commands_and_compat() -> None:
+def test_nvim_pilot_adapter_commands_and_compat() -> None:
     runner = RecordingRunner(
         [
             CommandResult(
-                argv=("nvim-mcp", "--version"),
+                argv=("nvim-pilot", "--version"),
                 returncode=0,
-                stdout="nvim-mcp 0.7.2 (sha:abc)\n",
+                stdout="nvim-pilot 0.8.0 (sha:abc)\n",
             ),
-            CommandResult(argv=("nvim-mcp",), returncode=0, stdout=SKILLS_LIST_OUTPUT),
-            CommandResult(argv=("nvim-mcp",), returncode=0, stdout="create /x\n"),
+            CommandResult(argv=("nvim-pilot",), returncode=0, stdout=SKILLS_LIST_OUTPUT),
+            CommandResult(argv=("nvim-pilot",), returncode=0, stdout="create /x\n"),
         ]
     )
-    adapter = NvimMcpAdapter("/bin/nvim-mcp", runner=runner)
-    assert adapter.version() == "nvim-mcp 0.7.2 (sha:abc)"
+    adapter = NvimPilotAdapter("/bin/nvim-pilot", runner=runner)
+    assert adapter.version() == "nvim-pilot 0.8.0 (sha:abc)"
     ok, entries, err = adapter.skills_list()
-    assert ok and len(entries) == 9 and err == ""
+    assert ok and len(entries) == 10 and err == ""
     result = adapter.install_skills("/tmp/dir with space", dry_run=True)
     assert result.ok
     argv = runner.calls[2][0]
     assert argv == [
-        "/bin/nvim-mcp",
+        "/bin/nvim-pilot",
         "skills",
         "install",
         "--dir",
@@ -352,49 +352,53 @@ def test_nvim_mcp_adapter_commands_and_compat() -> None:
     ]
 
 
-def test_nvim_mcp_adapter_old_version_incompatible() -> None:
+def test_nvim_pilot_adapter_old_version_incompatible() -> None:
     runner = RecordingRunner(
         [
-            CommandResult(argv=("nvim-mcp", "--version"), returncode=0, stdout="nvim-mcp 0.6.0\n"),
-            CommandResult(argv=("nvim-mcp", "--version"), returncode=0, stdout="nvim-mcp 0.6.0\n"),
+            CommandResult(
+                argv=("nvim-pilot", "--version"), returncode=0, stdout="nvim-pilot 0.6.0\n"
+            ),
+            CommandResult(
+                argv=("nvim-pilot", "--version"), returncode=0, stdout="nvim-pilot 0.6.0\n"
+            ),
         ]
     )
-    adapter = NvimMcpAdapter("/bin/nvim-mcp", runner=runner)
+    adapter = NvimPilotAdapter("/bin/nvim-pilot", runner=runner)
     ok, reason = adapter.compatibility()
     assert not ok and "older" in (reason or "")
 
 
-def test_nvim_mcp_adapter_missing_and_unsupported_skills() -> None:
-    adapter = NvimMcpAdapter(None, env={"PATH": ""})
+def test_nvim_pilot_adapter_missing_and_unsupported_skills() -> None:
+    adapter = NvimPilotAdapter(None, env={"PATH": ""})
     assert not adapter.is_available()
     result = adapter.install_skills("/tmp/x")
     assert result.failure_kind == "missing_executable"
 
     runner = RecordingRunner(
         [
-            CommandResult(argv=("nvim-mcp",), returncode=1, stderr="unknown subcommand: skills"),
+            CommandResult(argv=("nvim-pilot",), returncode=1, stderr="unknown subcommand: skills"),
         ]
     )
-    supported, err = NvimMcpAdapter("/bin/nvim-mcp", runner=runner).skills_supported()
+    supported, err = NvimPilotAdapter("/bin/nvim-pilot", runner=runner).skills_supported()
     assert not supported and "unknown subcommand" in (err or "")
 
     runner2 = RecordingRunner(
         [
-            CommandResult(argv=("nvim-mcp",), returncode=0, stdout="nvim-mcp\tdesc\n"),
+            CommandResult(argv=("nvim-pilot",), returncode=0, stdout="nvim-pilot\tdesc\n"),
         ]
     )
-    supported2, err2 = NvimMcpAdapter("/bin/nvim-mcp", runner=runner2).skills_supported()
+    supported2, err2 = NvimPilotAdapter("/bin/nvim-pilot", runner=runner2).skills_supported()
     assert not supported2 and "missing expected entries" in (err2 or "")
 
 
 def test_static_check_skills_dir(tmp_path: Path) -> None:
-    result = NvimMcpAdapter.static_check_skills_dir(tmp_path / "skills")
+    result = NvimPilotAdapter.static_check_skills_dir(tmp_path / "skills")
     assert not result["complete"]
     assert result["exists"] is False
     skills_dir = tmp_path / "skills"
     for name in EXPECTED_SKILLS:
         (skills_dir / name).mkdir(parents=True)
         (skills_dir / name / "SKILL.md").write_text("# skill\n", encoding="utf-8")
-    result2 = NvimMcpAdapter.static_check_skills_dir(skills_dir)
+    result2 = NvimPilotAdapter.static_check_skills_dir(skills_dir)
     assert result2["complete"]
     assert result2["missing_skills"] == []

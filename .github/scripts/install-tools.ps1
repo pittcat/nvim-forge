@@ -5,7 +5,7 @@ $ProgressPreference = "SilentlyContinue"
 $nvimVersion = $env:NVIM_VERSION
 $luxVersion = if ($env:LUX_VERSION) { $env:LUX_VERSION } else { "0.55.10" }
 $styluaVersion = if ($env:STYLUA_VERSION) { $env:STYLUA_VERSION } else { "2.7.0" }
-$mcpRev = if ($env:NVIM_MCP_REV) { $env:NVIM_MCP_REV } else { "54b3df0fa360e2136af2084729ce6b6ede120f66" }
+$mcpRev = if ($env:NVIM_PILOT_REV) { $env:NVIM_PILOT_REV } else { "1442a7b50cafbdbaa0bb31f07238ffdfba1756a8" }
 $withMcp = $env:WITH_MCP
 if (-not $nvimVersion) { throw "NVIM_VERSION is required" }
 if (-not $env:RUNNER_TEMP) { throw "RUNNER_TEMP is required" }
@@ -76,14 +76,14 @@ if (-not (Test-Path $styluaExe)) {
 }
 $pathDirs.Add($styluaDir)
 
-# --- nvim-mcp (optional; pinned git revision build) ---
+# --- nvim-pilot (optional; pinned git revision build) ---
 if ($withMcp -eq "true") {
-    $mcpDir = Join-Path $toolsDir "nvim-mcp"
-    $mcpExe = Join-Path $mcpDir "bin\nvim-mcp.exe"
+    $mcpDir = Join-Path $toolsDir "nvim-pilot"
+    $mcpExe = Join-Path $mcpDir "bin\nvim-pilot.exe"
     if (-not (Test-Path $mcpExe)) {
         rustup toolchain install 1.88.0 --profile minimal
-        cargo +1.88.0 install --git https://github.com/pittcat/nvim-mcp `
-            --rev $mcpRev --locked --root $mcpDir nvim-mcp
+        cargo +1.88.0 install --git https://github.com/pittcat/nvim-pilot `
+            --rev $mcpRev --locked --root $mcpDir nvim-pilot
     }
     $pathDirs.Add((Join-Path $mcpDir "bin"))
 }

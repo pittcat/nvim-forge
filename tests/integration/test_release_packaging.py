@@ -42,7 +42,7 @@ def _add_no_proxy(env: dict[str, str]) -> None:
 
 def _tool_dirs() -> list[str]:
     dirs: list[str] = []
-    for name in ("uv", "lx", "nvim", "git", "nvim-mcp"):
+    for name in ("uv", "lx", "nvim", "git", "nvim-pilot"):
         found = shutil.which(name)
         if found:
             dirs.append(str(Path(found).parent))

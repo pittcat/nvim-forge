@@ -38,7 +38,7 @@ def tool_paths() -> dict[str, str]:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": shutil.which("nvim-mcp") or "",
+        "nvim_pilot": shutil.which("nvim-pilot") or "",
     }
 
 
@@ -51,7 +51,7 @@ def _config(project: Path, tools: dict[str, str]) -> AppConfig:
             nvim=tools["nvim"],
             lx=tools["lx"],
             git=tools["git"],
-            nvim_mcp=tools["nvim_mcp"],
+            nvim_pilot=tools["nvim_pilot"],
         ),
     )
 
@@ -164,8 +164,8 @@ def test_build_artifacts_manifest_determinism_conflict_and_consumers(
     tmp_path: Path, tool_paths: dict[str, str]
 ) -> None:
     tools = tool_paths
-    if not tools["nvim_mcp"]:
-        pytest.skip("nvim-mcp is required for the MCP-enabled build project")
+    if not tools["nvim_pilot"]:
+        pytest.skip("nvim-pilot is required for the MCP-enabled build project")
     parent = tmp_path / "projects"
     parent.mkdir()
     config = _config(tmp_path, tools)

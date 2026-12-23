@@ -73,7 +73,7 @@ the environment override first, then `PATH`:
 | `NVIM_FORGE_NVIM` | Neovim executable (`>= 0.10.0` basic/library/agent/rpc; `>= 0.12.0` tui) |
 | `NVIM_FORGE_LX` | Lux (`lx`) executable (`>= 0.55.10`) |
 | `NVIM_FORGE_GIT` | Git executable (tags/rockspec generation, local Git ops) |
-| `NVIM_FORGE_NVIM_MCP` | Optional `nvim-mcp` executable (`>= 0.7.2`); project skills/config installation |
+| `NVIM_FORGE_NVIM_PILOT` | Optional `nvim-pilot` executable (`>= 0.8.0`); project skills/config installation |
 | `NVIM_FORGE_STYLUA` | Optional StyLua executable for `fmt` / `check` |
 | `NVIM_FORGE_SELENE` | Optional Selene executable for `check` |
 | `NVIM_FORGE_LUALS`, `NVIM_FORGE_EMMYLUA` | Optional Lua language server paths reported by `doctor` |
@@ -86,7 +86,7 @@ the environment override first, then `PATH`:
 | `NVIM_FORGE_UPDATE_SCREENSHOTS=1` | Explicitly rewrite committed UI screenshot baselines |
 
 `nvim-forge doctor --json` reports native toolchain, optional tools,
-nvim-mcp binary/skills capability, and client project configuration separately.
+nvim-pilot binary/skills capability, and client project configuration separately.
 Missing optional tools are warnings; missing required tools exit with code 3.
 The Forge CLI does not read, print or store API tokens.
 

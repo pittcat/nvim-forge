@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_OK
 from nvim_forge.workflows.doctor import run_doctor
@@ -53,12 +53,12 @@ else:
     git = _write_script(base / "git", 'print("git version 2.45.0")\n')
     names = list(EXPECTED_SKILLS)
     mcp = _write_script(
-        base / "nvim-mcp",
+        base / "nvim-pilot",
         f"""
 import os, sys
 names = {names!r}
 if "--version" in sys.argv:
-    print("nvim-mcp 0.7.2 (sha:test)")
+    print("nvim-pilot 0.8.0 (sha:test)")
 elif sys.argv[1:3] == ["skills", "list"]:
     for n in names:
         print(f"{{n}}\\tdescription")
@@ -74,7 +74,7 @@ else:
     sys.exit(2)
 """,
     )
-    return {"nvim": nvim, "lx": lx, "git": git, "nvim_mcp": mcp}
+    return {"nvim": nvim, "lx": lx, "git": git, "nvim_pilot": mcp}
 
 
 def _config(tmp_path: Path, tools: dict[str, Path] | None, path_env: str) -> AppConfig:
@@ -83,7 +83,7 @@ def _config(tmp_path: Path, tools: dict[str, Path] | None, path_env: str) -> App
             nvim=str(tools["nvim"]),
             lx=str(tools["lx"]),
             git=str(tools["git"]),
-            nvim_mcp=str(tools["nvim_mcp"]),
+            nvim_pilot=str(tools["nvim_pilot"]),
         )
         if tools
         else ToolPaths()
@@ -121,8 +121,8 @@ def test_doctor_success_with_fake_native_tools_and_missing_optional(tmp_path: Pa
     assert result.data["native_tools"]["git"]["status"] == "ok"
     # optional tools are not on PATH -> missing but do not fail the command
     assert result.data["optional_tools"]["stylua"]["status"] == "missing"
-    assert result.data["nvim_mcp"]["status"] == "ok"
-    assert len(result.data["nvim_mcp"]["skills"]) == 9
+    assert result.data["nvim_pilot"]["status"] == "ok"
+    assert len(result.data["nvim_pilot"]["skills"]) == 10
     assert result.data["project"]["detected"] is False
     assert result.exit_code == 0
 
@@ -135,15 +135,15 @@ def test_doctor_missing_optional_and_mcp_do_not_fail(tmp_path: Path) -> None:
     config = AppConfig(
         cwd=config.cwd,
         env=config.env,
-        tools=ToolPaths(nvim=str(tools["nvim"]), lx=str(tools["lx"]), git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=str(tools["nvim"]), lx=str(tools["lx"]), git=None, nvim_pilot=None),
     )
     result = run_doctor(config)
     assert result.exit_code == EXIT_OK
     assert result.data is not None
-    assert result.data["nvim_mcp"]["status"] == "missing"
+    assert result.data["nvim_pilot"]["status"] == "missing"
     assert result.data["native_tools"]["git"]["status"] == "missing"
     codes = {d.code for d in result.diagnostics}
-    assert "nvim_mcp_missing" in codes
+    assert "nvim_pilot_missing" in codes
     assert "stylua_missing" in codes
 
 
@@ -160,7 +160,7 @@ def test_doctor_reports_incompatible_old_lx(tmp_path: Path) -> None:
             nvim=str(tools["nvim"]),
             lx=str(old_lx),
             git=str(tools["git"]),
-            nvim_mcp=str(tools["nvim_mcp"]),
+            nvim_pilot=str(tools["nvim_pilot"]),
         ),
     )
     result = run_doctor(config)
@@ -178,7 +178,11 @@ def test_doctor_project_section_valid_and_invalid_configs(tmp_path: Path) -> Non
         json.dumps(
             {
                 "mcpServers": {
-                    "nvim": {"type": "stdio", "command": "nvim-mcp", "args": ["--connect", "auto"]}
+                    "nvim": {
+                        "type": "stdio",
+                        "command": "nvim-pilot",
+                        "args": ["--connect", "auto"],
+                    }
                 }
             }
         ),
@@ -186,7 +190,7 @@ def test_doctor_project_section_valid_and_invalid_configs(tmp_path: Path) -> Non
     )
     (project / ".codex").mkdir()
     (project / ".codex" / "config.toml").write_text(
-        '[mcp_servers.nvim]\ncommand = "nvim-mcp"\nargs = ["--connect", "auto"]\n',
+        '[mcp_servers.nvim]\ncommand = "nvim-pilot"\nargs = ["--connect", "auto"]\n',
         encoding="utf-8",
     )
     for rel in (".agents/skills", ".claude/skills"):
@@ -209,7 +213,7 @@ def test_doctor_project_section_valid_and_invalid_configs(tmp_path: Path) -> Non
     # Now corrupt configs and mark one skill incomplete.
     (project / ".mcp.json").write_text("{not json", encoding="utf-8")
     (project / ".codex" / "config.toml").write_text("option = [\n", encoding="utf-8")
-    (project / ".agents/skills/nvim-mcp/SKILL.md").unlink()
+    (project / ".agents/skills/nvim-pilot/SKILL.md").unlink()
     result2 = run_doctor(_config(tmp_path, tools, str(tmp_path / "bin")))
     assert result2.data is not None
     project2 = result2.data["project"]

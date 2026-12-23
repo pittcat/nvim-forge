@@ -39,6 +39,6 @@ def test_app_config_from_environment_keeps_env_untouched(tmp_path: Path, monkeyp
         nvim=str(tmp_path / "nvim"),
         lx=str(tmp_path / "lx"),
         git=None,
-        nvim_mcp=None,
+        nvim_pilot=None,
     )
     assert config.env["NVIM_FORGE_NVIM"] == str(tmp_path / "nvim")

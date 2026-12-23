@@ -51,7 +51,7 @@ def _base_config(project: Path, tools: Mapping[str, str | None]) -> AppConfig:
             nvim=tools.get("nvim"),
             lx=tools.get("lx"),
             git=tools.get("git"),
-            nvim_mcp=tools.get("nvim_mcp"),
+            nvim_pilot=tools.get("nvim_pilot"),
         ),
     )
 
@@ -98,7 +98,7 @@ def tool_paths() -> dict[str, str]:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": shutil.which("nvim-mcp") or "",
+        "nvim_pilot": shutil.which("nvim-pilot") or "",
     }
 
 
@@ -322,7 +322,7 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": shutil.which("nvim-mcp") or "",
+        "nvim_pilot": shutil.which("nvim-pilot") or "",
     }
     temp_root = tmp_path / "worktmp"
     temp_root.mkdir()
@@ -407,7 +407,7 @@ def test_real_dev_docs_build_check_workflows_and_user_config_unchanged(
 
     missing_required = dataclasses.replace(
         config,
-        tools=ToolPaths(nvim=None, lx=None, git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=None, lx=None, git=None, nvim_pilot=None),
     )
     check_missing = run_check(missing_required)
     assert check_missing.exit_code == EXIT_ENVIRONMENT
@@ -446,7 +446,7 @@ def test_real_stylua_fmt_workflow(tmp_path: Path) -> None:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": shutil.which("nvim-mcp") or "",
+        "nvim_pilot": shutil.which("nvim-pilot") or "",
     }
     config = _base_config(tmp_path, tool_paths)
     assert run_new(config, name="fmtcheck.nvim", path=tmp_path, no_mcp=True).ok

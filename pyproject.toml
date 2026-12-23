@@ -61,7 +61,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
   "network: tests that require network access",
-  "real_tools: tests that execute real external tools (nvim, lx, nvim-mcp)",
+  "real_tools: tests that execute real external tools (nvim, lx, nvim-pilot)",
 ]
 
 [tool.ruff]

@@ -48,7 +48,7 @@ Global flags: `--version`, `--verbose` (tracebacks for unexpected errors).
   Lua identifiers) are rejected. `new` refuses existing targets; `--dry-run`
   writes nothing.
 - Environment overrides (never PATH mutation): `NVIM_FORGE_NVIM`,
-  `NVIM_FORGE_LX`, `NVIM_FORGE_GIT`, `NVIM_FORGE_NVIM_MCP`, optional
+  `NVIM_FORGE_LX`, `NVIM_FORGE_GIT`, `NVIM_FORGE_NVIM_PILOT`, optional
   `NVIM_FORGE_STYLUA`/`SELENE`/`LUALS`/`EMMYLUA`,
   `NVIM_FORGE_REQUIRE_OPTIONAL`, `NVIM_FORGE_TEST_TIMEOUT`,
   `NVIM_FORGE_UPDATE_SCREENSHOTS=1`, `NVIM_FORGE_LAZY_PATH`,
@@ -76,7 +76,7 @@ Global flags: `--version`, `--verbose` (tracebacks for unexpected errors).
 ## Skill management
 
 `nvim-forge skill ...` manages only the optional global `nvim-forge` skill into
-an explicit `--target-dir`. It is distinct from `nvim-mcp skills ...` (upstream
+an explicit `--target-dir`. It is distinct from `nvim-pilot skills ...` (upstream
 project skills). `new`/`init` never install the global Forge skill.
 `skill export --output FILE` writes a standalone deterministic zip (fixed
 timestamps, `nvim-forge/` tree plus `.nvim-forge-manifest.json` with version,

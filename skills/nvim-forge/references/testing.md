@@ -5,7 +5,7 @@
 All five templates generate `.agents/rules/interactive-testing.md` and link it
 from `AGENTS.md`, `CLAUDE.md`, `.agents/rules/testing.md` and
 `.agents/rules/debugging.md`. The rule covers choosing between mini.test,
-trusted nvim-mcp checks and a real terminal, reproducing before fixing,
+trusted nvim-pilot checks and a real terminal, reproducing before fixing,
 sending real keys, bounded waits with hit-enter prompt handling, isolated
 cleanup and separate result reporting. `tui` projects also generate
 `tests/scenarios/panel.md`; `agent` projects generate

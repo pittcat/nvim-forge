@@ -1,4 +1,4 @@
-"""Project MCP configuration merging and nvim-mcp skill installation helpers."""
+"""Project MCP configuration merging and nvim-pilot skill installation helpers."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from typing import Any
 
 import tomlkit
 
-from nvim_forge.adapters import NvimMcpAdapter, minimal_env
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, SkillEntry, required_skill_resources
+from nvim_forge.adapters import NvimPilotAdapter, minimal_env
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, SkillEntry, required_skill_resources
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -23,10 +23,10 @@ from nvim_forge.errors import (
 
 CLAUDE_SERVER: dict[str, Any] = {
     "type": "stdio",
-    "command": "nvim-mcp",
+    "command": "nvim-pilot",
     "args": ["--connect", "auto"],
 }
-CODEX_COMMAND = "nvim-mcp"
+CODEX_COMMAND = "nvim-pilot"
 CODEX_ARGS = ["--connect", "auto"]
 PENDING_CLIENT_CONFIRMATION = (
     "Client trust/approval is still required in Claude Code and Codex; "
@@ -49,38 +49,38 @@ class ConfigPlan:
         }
 
 
-def precheck_nvim_mcp(config: AppConfig) -> NvimMcpAdapter:
-    """Verify nvim-mcp binary, version and skills subcommand before writing."""
-    adapter = NvimMcpAdapter(config.tools.nvim_mcp, env=minimal_env(config.env))
+def precheck_nvim_pilot(config: AppConfig) -> NvimPilotAdapter:
+    """Verify nvim-pilot binary, version and skills subcommand before writing."""
+    adapter = NvimPilotAdapter(config.tools.nvim_pilot, env=minimal_env(config.env))
     hint = (
-        "Install a compatible nvim-mcp >= 0.7.2 so `nvim-mcp skills list` works, "
+        "Install a compatible nvim-pilot >= 0.8.0 so `nvim-pilot skills list` works, "
         "then retry; or pass --no-mcp to skip MCP configs/skills and run "
         "`nvim-forge init` later without --no-mcp to add them."
     )
     if not adapter.is_available():
         raise EnvironmentProblemError(
-            "nvim-mcp is required for default new/init",
-            code="nvim_mcp_unavailable",
+            "nvim-pilot is required for default new/init",
+            code="nvim_pilot_unavailable",
             hint=hint,
         )
     compatible, reason = adapter.compatibility()
     if not compatible:
         raise EnvironmentProblemError(
-            f"nvim-mcp is incompatible: {reason or 'unknown version'}",
-            code="nvim_mcp_incompatible",
+            f"nvim-pilot is incompatible: {reason or 'unknown version'}",
+            code="nvim_pilot_incompatible",
             hint=hint,
         )
     supported, error = adapter.skills_supported()
     if not supported:
         raise EnvironmentProblemError(
-            f"nvim-mcp skills subcommand is unavailable: {error or 'unknown error'}",
-            code="nvim_mcp_skills_unavailable",
+            f"nvim-pilot skills subcommand is unavailable: {error or 'unknown error'}",
+            code="nvim_pilot_skills_unavailable",
             hint=hint,
         )
     return adapter
 
 
-def skills_entries(adapter: NvimMcpAdapter) -> list[SkillEntry]:
+def skills_entries(adapter: NvimPilotAdapter) -> list[SkillEntry]:
     ok, entries, _error = adapter.skills_list()
     return entries if ok else []
 
@@ -88,7 +88,7 @@ def skills_entries(adapter: NvimMcpAdapter) -> list[SkillEntry]:
 def _claude_server_matches(existing: Any) -> bool:
     if not isinstance(existing, dict):
         return False
-    if existing.get("command") != "nvim-mcp":
+    if existing.get("command") != "nvim-pilot":
         return False
     args = existing.get("args")
     if not isinstance(args, list) or list(args) != CLAUDE_SERVER["args"]:
@@ -211,7 +211,7 @@ def skill_tree_hashes(directory: Path) -> dict[str, str]:
 
 
 def expected_skill_hashes(directory: Path) -> dict[str, str]:
-    """Hashes limited to nvim-mcp managed skills (ignores third-party skills)."""
+    """Hashes limited to nvim-pilot managed skills (ignores third-party skills)."""
     hashes: dict[str, str] = {}
     for path in sorted(directory.rglob("*")):
         if not path.is_file():
@@ -266,13 +266,13 @@ def verify_skill_dirs(root: Path, dirs: list[str] | tuple[str, ...]) -> list[str
 
 
 def install_project_skills(
-    adapter: NvimMcpAdapter,
+    adapter: NvimPilotAdapter,
     root: Path,
     dirs: list[str] | tuple[str, ...],
     *,
     verify: bool = True,
 ) -> dict[str, Any]:
-    """Install all nvim-mcp skills into each directory and verify contents."""
+    """Install all nvim-pilot skills into each directory and verify contents."""
     results: dict[str, Any] = {}
     for rel in dirs:
         target = root / rel
@@ -281,11 +281,11 @@ def install_project_skills(
             combined = f"{result.stdout}\n{result.stderr}".lower()
             if result.returncode == 1 and "conflict" in combined:
                 raise ScaffoldConflictError(
-                    f"nvim-mcp reported conflicting files under {rel}",
+                    f"nvim-pilot reported conflicting files under {rel}",
                     details={"conflicts": [{"path": rel, "kind": "skill_conflict"}]},
                 )
             raise EnvironmentProblemError(
-                f"failed to install nvim-mcp skills into {rel}: {result.summary()}",
+                f"failed to install nvim-pilot skills into {rel}: {result.summary()}",
                 code="skill_install_failed",
             )
         results[rel] = {

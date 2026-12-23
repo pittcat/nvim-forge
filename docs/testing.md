@@ -359,7 +359,7 @@ remove only this run's temporary directory. Real-subprocess coverage lives in
 
 | Variable | Purpose |
 |---|---|
-| `NVIM_FORGE_NVIM/LX/GIT/NVIM_MCP` | Explicit executable overrides (no PATH mutation) |
+| `NVIM_FORGE_NVIM/LX/GIT/NVIM_PILOT` | Explicit executable overrides (no PATH mutation) |
 | `NVIM_FORGE_STYLUA/SELENE/EMMYLUA/LUALS` | Optional tool overrides |
 | `NVIM_FORGE_REQUIRE_OPTIONAL` | Comma-separated optional tools treated as CI-required by `check` |
 | `NVIM_FORGE_TEST_TIMEOUT` | Seconds before the test workflow kills the run |
@@ -386,17 +386,17 @@ remove only this run's temporary directory. Real-subprocess coverage lives in
 
 - Global skill installer: `nvim-forge skill list|show|install --target-dir DIR
   [--dry-run]|uninstall --target-dir DIR` (see `skills/nvim-forge/` and
-  `docs/compatibility/nvim-mcp.md`). Installer is transactional, refuses to
+  `docs/compatibility/nvim-pilot.md`). Installer is transactional, refuses to
   overwrite user-modified/untracked files and symlinks, writes a manifest with
   version + sha256 hashes, and removes only unmodified owned files on
   uninstall. `new`/`init` never install it into projects or user globals.
 - Real MCP end-to-end test (`tests/e2e/test_tui_mcp_debug.py`) spawns the
-  project-configured `nvim-mcp --connect auto`, plans/creates copy sandboxes
+  project-configured `nvim-pilot --connect auto`, plans/creates copy sandboxes
   with trust digest confirmation, verifies `confirmation_required`,
   `runner_missing` and timeout branches, reproduces a tui key regression,
   fixes it in a fresh experiment, verifies cleanup and that a separate working
   Neovim instance is unchanged.
-- Generated project debugging rules document the validated nvim-mcp 0.7.2
+- Generated project debugging rules document the validated nvim-pilot 0.8.0
   sandbox args, plugin_dirs layout for Lux dependencies, pinned mini.test
   runner requirement, and client trust distinction.
 - Tests use local smart-HTTP full-history git mirrors of the pinned upstream

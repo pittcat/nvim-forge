@@ -37,7 +37,7 @@ def _config(project: Path, nvim: Path, *, env_extra: dict[str, str] | None = Non
     return AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_pilot=None),
     )
 
 

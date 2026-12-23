@@ -3,15 +3,15 @@
 ## What `new`/`init` create (when MCP enabled, the default)
 
 - `.mcp.json` (Claude Code project scope):
-  `mcpServers.nvim = {type:"stdio", command:"nvim-mcp", args:["--connect","auto"]}`.
+  `mcpServers.nvim = {type:"stdio", command:"nvim-pilot", args:["--connect","auto"]}`.
 - `.codex/config.toml` (Codex project config):
-  `[mcp_servers.nvim] command = "nvim-mcp"`, `args = ["--connect", "auto"]`.
+  `[mcp_servers.nvim] command = "nvim-pilot"`, `args = ["--connect", "auto"]`.
 - Project skills installed by the real executable into `.agents/skills` and
-  `.claude/skills` using `nvim-mcp skills install --dir ...` (all nine upstream
+  `.claude/skills` using `nvim-pilot skills install --dir ...` (all ten upstream
   skills and every referenced resource file, including shared references
   expanded). Both trees are
   verified identical; no `nvim-forge` skill is added to projects.
-- Precheck requires compatible `nvim-mcp >= 0.7.2` with `skills` subcommand;
+- Precheck requires compatible `nvim-pilot >= 0.8.0` with `skills` subcommand;
   missing/incompatible fails default generation with guidance to install,
   retry or pass `--no-mcp`. `--no-mcp` keeps entries/rules/native workflow and
   omits MCP configs/skills; later default `init` adds them.
@@ -36,10 +36,10 @@ and static checks prove only (1); trust/approval and real tool calls must be
 verified inside each client. Unauthorized/missing client setup falls back to
 native `scripts/test.lua` and headless checks. Current client versions checked
 in Phase 06 (Codex CLI 0.177.4, Claude Code 2.1.351) are recorded in
-`docs/compatibility/nvim-mcp.md`; static/protocol checks are not claimed as
+`docs/compatibility/nvim-pilot.md`; static/protocol checks are not claimed as
 full client integration.
 
-## Sandbox debugging workflow (validated against nvim-mcp 0.7.2)
+## Sandbox debugging workflow (validated against nvim-pilot 0.8.0)
 
 Use the project-installed upstream `nvim-plugin-dev` skill (and `nvim-debug`
 for read-only working-instance diagnosis, `nvim-performance` for timing); do
@@ -54,10 +54,10 @@ not copy their implementations into the project or this skill.
    - **Project-locked suite:** copy `.lux/5.1/*-mini-nvim@v0.18.0*/src/` bytes
      into a temporary `lua/` runtime dir. This is the suite that decides this
      project's verification.
-   - **Control upstream file:** `lua/mini/test.lua` from upstream commit
-     `40384662369322a4f7dfa9323f91e8b0b17b33f0` (the only file nvim-mcp 0.7.2
-     trusts). Use it only as a comparison/control for old server behavior.
-   Never relabel a control-file run as the project-locked suite.
+   The older upstream `lua/mini/test.lua` from commit
+   `40384662369322a4f7dfa9323f91e8b0b17b33f0` is also accepted by nvim-pilot
+   0.8.0 for comparison; never relabel a run against that older source as the
+   project-locked suite.
 
 2. **Freeze effective inputs.** Build one input set reused verbatim by `plan`
    and `create`: ordered `plugin_dirs`, `mode:"custom"`,
@@ -93,14 +93,14 @@ not copy their implementations into the project or this skill.
    `incomplete_reasons`, `skips`, `failure_names`, `failures`,
    `report_path`, `exit_code`, `timed_out`, `parsed`, `run_id`, `page`.
    `runner_missing`, `runner_invalid`, empty/incomplete/skipped/timeout are
-   never a pass. On nvim-mcp 0.7.2 the project-locked v0.18.0 file is rejected
-   as `runner_invalid`; record the exact error and attempted file identity.
-   Do not swap in the control file to make MCP look green. Fall back to native
-   `scripts/test.lua` and `nvim-forge test`, and report the MCP test gap
-   separately: a native pass after `runner_invalid` still leaves MCP suite
-   verification unverified. A failing project test must remain a failure in
-   both paths. Report key/screen/assert replay results separately from suite
-   results.
+   never a pass. nvim-pilot 0.8.0 accepts the project-locked v0.18.0 file; if a
+   run is rejected as `runner_invalid`, record the exact error and attempted
+   file identity/digest. Do not swap in a different `mini.test` source to make
+   MCP look green. Fall back to native `scripts/test.lua` and `nvim-forge test`,
+   and report the MCP test gap separately: a native pass after `runner_invalid`
+   still leaves MCP suite verification unverified. A failing project test must
+   remain a failure in both paths. Report key/screen/assert replay results
+   separately from suite results.
 
 6. **Replay**: `debug_sandbox {action:"run", experiment_id, steps:[...],
    timeout_ms}`. Steps include `lua` (return value), `keys` (`mode:"input"|
@@ -127,12 +127,13 @@ First check the current session and `action:"list"`. An empty list or
 the recorded `experiment_id`, `pid`, `private_root` and timestamps with the
 actual private directory and process identity (PID plus command/start time;
 never PID or directory name prefix alone). Use the new server's read-only
-orphan listing and explicit user-confirmed cleanup when available. On old
-nvim-mcp 0.7.2 there is no recovery action: only after manual confirmation
-remove the exact recorded residue whose ownership and dead processes you have
-verified. Never use an old record to destroy a new session's experiment that
-reuses the same id/name; if ownership or liveness is uncertain, leave it and
-report.
+orphan listing (`action:"list_orphans"`, read-only) and explicit
+user-confirmed orphan cleanup bound to the current session/digest. If `list`
+is empty or `destroy` returns `unknown experiment`, reconcile the recorded
+residue manually: only after manual confirmation remove the exact recorded
+residue whose ownership and dead processes you have verified. Never use an old
+record to destroy a new session's experiment that reuses the same id/name; if
+ownership or liveness is uncertain, leave it and report.
 
 Working-instance read-only diagnostics (only after user authorization): use
 `nvim-debug`; first verify target/PID via `debug_get_environment`; do not send

@@ -11,7 +11,7 @@ from pathlib import Path
 ENV_NVIM = "NVIM_FORGE_NVIM"
 ENV_LX = "NVIM_FORGE_LX"
 ENV_GIT = "NVIM_FORGE_GIT"
-ENV_NVIM_MCP = "NVIM_FORGE_NVIM_MCP"
+ENV_NVIM_PILOT = "NVIM_FORGE_NVIM_PILOT"
 
 
 @dataclass(frozen=True)
@@ -21,10 +21,10 @@ class ToolPaths:
     nvim: str | None = None
     lx: str | None = None
     git: str | None = None
-    nvim_mcp: str | None = None
+    nvim_pilot: str | None = None
 
     def to_dict(self) -> dict[str, str | None]:
-        return {"nvim": self.nvim, "lx": self.lx, "git": self.git, "nvim_mcp": self.nvim_mcp}
+        return {"nvim": self.nvim, "lx": self.lx, "git": self.git, "nvim_pilot": self.nvim_pilot}
 
 
 def resolve_executable(
@@ -69,6 +69,8 @@ class AppConfig:
             nvim=resolve_executable(env_var=ENV_NVIM, default="nvim", env=environ),
             lx=resolve_executable(env_var=ENV_LX, default="lx", env=environ),
             git=resolve_executable(env_var=ENV_GIT, default="git", env=environ),
-            nvim_mcp=resolve_executable(env_var=ENV_NVIM_MCP, default="nvim-mcp", env=environ),
+            nvim_pilot=resolve_executable(
+                env_var=ENV_NVIM_PILOT, default="nvim-pilot", env=environ
+            ),
         )
         return cls(cwd=(cwd or Path.cwd()).resolve(), env=dict(environ), tools=resolved_tools)

@@ -1,11 +1,11 @@
 name: Setup nvim-forge tools
-description: Install pinned Neovim, Lux, StyLua and optional nvim-mcp into RUNNER_TEMP.
+description: Install pinned Neovim, Lux, StyLua and optional nvim-pilot into RUNNER_TEMP.
 inputs:
   nvim-version:
     description: Pinned Neovim release version (without leading v).
     required: true
   with-mcp:
-    description: Install or link nvim-mcp at the pinned git revision.
+    description: Install or link nvim-pilot at the pinned git revision.
     required: false
     default: "false"
   uv-version:
@@ -20,10 +20,10 @@ inputs:
     description: Pinned StyLua version used in cache keys.
     required: false
     default: "2.7.0"
-  nvim-mcp-rev:
-    description: Pinned nvim-mcp git revision.
+  nvim-pilot-rev:
+    description: Pinned nvim-pilot git revision.
     required: false
-    default: "54b3df0fa360e2136af2084729ce6b6ede120f66"
+    default: "1442a7b50cafbdbaa0bb31f07238ffdfba1756a8"
 runs:
   using: composite
   steps:
@@ -45,7 +45,7 @@ runs:
         WITH_MCP: ${{ inputs.with-mcp }}
         LUX_VERSION: ${{ inputs.lux-version }}
         STYLUA_VERSION: ${{ inputs.stylua-version }}
-        NVIM_MCP_REV: ${{ inputs.nvim-mcp-rev }}
+        NVIM_PILOT_REV: ${{ inputs.nvim-pilot-rev }}
       run: bash .github/scripts/install-tools.sh
 
     - name: Install pinned tools (Windows)
@@ -56,5 +56,5 @@ runs:
         WITH_MCP: ${{ inputs.with-mcp }}
         LUX_VERSION: ${{ inputs.lux-version }}
         STYLUA_VERSION: ${{ inputs.stylua-version }}
-        NVIM_MCP_REV: ${{ inputs.nvim-mcp-rev }}
+        NVIM_PILOT_REV: ${{ inputs.nvim-pilot-rev }}
       run: pwsh -NoProfile -File .github/scripts/install-tools.ps1

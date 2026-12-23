@@ -10,7 +10,7 @@ scaffolds Neovim plugin projects whose Lua dependencies are managed by Lux
 
 - `src/nvim_forge/cli.py` — Typer CLI parsing, rendering and exit codes only.
 - `src/nvim_forge/workflows/` — orchestration; returns `Result`, never prints/exits.
-- `src/nvim_forge/adapters/` — external process adapters (Neovim, Lux, Git, nvim-mcp).
+- `src/nvim_forge/adapters/` — external process adapters (Neovim, Lux, Git, nvim-pilot).
 - `src/nvim_forge/scaffolding/` — template manifests and generators.
 - `src/nvim_forge/templates/` — packaged template resources (importlib.resources).
 - `tests/` — unit, integration, e2e and template tests.

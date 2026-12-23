@@ -18,7 +18,7 @@ def test_claude_config_create_and_parse(tmp_path: Path) -> None:
     data = json.loads(plan.content)
     server = data["mcpServers"]["nvim"]
     assert server["type"] == "stdio"
-    assert server["command"] == "nvim-mcp"
+    assert server["command"] == "nvim-pilot"
     assert server["args"] == ["--connect", "auto"]
 
 
@@ -33,13 +33,13 @@ def test_claude_config_merge_preserves_other_servers(tmp_path: Path) -> None:
     merged = json.loads(plan.content or "{}")
     assert merged["extraTopLevel"] is True
     assert merged["mcpServers"]["other"] == {"command": "other-server", "args": ["--x"]}
-    assert merged["mcpServers"]["nvim"]["command"] == "nvim-mcp"
+    assert merged["mcpServers"]["nvim"]["command"] == "nvim-pilot"
 
 
 def test_claude_config_unchanged_when_matching(tmp_path: Path) -> None:
     (tmp_path / ".mcp.json").write_text(
         json.dumps(
-            {"mcpServers": {"nvim": {"command": "nvim-mcp", "args": ["--connect", "auto"]}}}
+            {"mcpServers": {"nvim": {"command": "nvim-pilot", "args": ["--connect", "auto"]}}}
         ),
         encoding="utf-8",
     )
@@ -70,7 +70,7 @@ def test_codex_config_create_and_parse(tmp_path: Path) -> None:
     plan = plan_codex_config(tmp_path)
     assert plan.status == "create"
     data = tomllib.loads(plan.content or "")
-    assert data["mcp_servers"]["nvim"]["command"] == "nvim-mcp"
+    assert data["mcp_servers"]["nvim"]["command"] == "nvim-pilot"
     assert data["mcp_servers"]["nvim"]["args"] == ["--connect", "auto"]
 
 
@@ -100,7 +100,7 @@ def test_codex_config_unchanged_and_conflicts(tmp_path: Path) -> None:
     codex.mkdir()
     config = codex / "config.toml"
     config.write_text(
-        '[mcp_servers.nvim]\ncommand = "nvim-mcp"\nargs = ["--connect", "auto"]\n',
+        '[mcp_servers.nvim]\ncommand = "nvim-pilot"\nargs = ["--connect", "auto"]\n',
         encoding="utf-8",
     )
     assert plan_codex_config(tmp_path).status == "unchanged"

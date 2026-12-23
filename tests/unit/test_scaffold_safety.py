@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EnvironmentProblemError
 from nvim_forge.scaffolding.manifest import load_template
@@ -50,7 +50,7 @@ def _config(tmp_path: Path, nvim: Path) -> AppConfig:
     return AppConfig(
         cwd=tmp_path,
         env={"PATH": "", "HOME": str(tmp_path / "home")},
-        tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=str(nvim), lx=None, git=None, nvim_pilot=None),
     )
 
 

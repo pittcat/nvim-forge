@@ -8,7 +8,7 @@ in code but are **not locally verified**; Phase 07 CI covers them.
 | `nvim` | Plugin runtime, tests, headless probes | `>= 0.10.0`, LuaJIT | 0.13.0-dev-ac8459a (LuaJIT 2.1.1774896198, API level 14) | `NVIM_FORGE_NVIM` or `PATH` | `doctor` exit 3; templates unusable |
 | `lx` | Lua dependency manager | `>= 0.55.10` | lux-cli 0.55.10 | `NVIM_FORGE_LX` or `PATH` | `doctor` exit 3 |
 | `git` | Repository init / optional fetch | any recent | git 2.43.0 | `NVIM_FORGE_GIT` or `PATH` | conditional: warning in `doctor`, needed for fetching |
-| `nvim-mcp` | Project MCP config + Skills install + debug tools | `>= 0.7.2`, `skills` subcommand | 0.7.2 (`sha:54b3df0f...`) | `NVIM_FORGE_NVIM_MCP` or `PATH` | `doctor` warning only; default `new`/`init` precheck fails unless `--no-mcp` |
+| `nvim-pilot` | Project MCP config + Skills install + debug tools | `>= 0.8.0`, `skills` subcommand | 0.8.0 (`sha:1442a7b5...`) | `NVIM_FORGE_NVIM_PILOT` or `PATH` | `doctor` warning only; default `new`/`init` precheck fails unless `--no-mcp` |
 | `stylua` | Lua formatter (`fmt`, `check`) | optional (CI-required when configured) | 2.7.0 verified locally (release zip sha256 `0614b17b21f02f8ac6f39723c5a2f1920c3421ecefa4e5a79e0e7a871d821849`, dedicated tools dir) | `NVIM_FORGE_STYLUA` or `PATH` | `check`: warning; `fmt`: exit 3 |
 | `selene` | Lua linter | optional | missing locally | `NVIM_FORGE_SELENE` or `PATH` | `check` warning; optional |
 | `lua-language-server` | LuaLS | optional | missing locally | `NVIM_FORGE_LUALS` or `PATH` | optional diagnostic only |

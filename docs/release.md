@@ -252,8 +252,8 @@ v0.2.4) or allow the pinned dependency installation.
   - `python-tests`: unit tests + installed CLI test on Ubuntu/macOS/Windows.
   - `build-artifacts`: `uv build` + standalone skill zip + resource verification
     + artifact upload.
-  - `mcp-binary`: builds `nvim-mcp` 0.7.2 from pinned revision
-    `54b3df0fa360e2136af2084729ce6b6ede120f66` and uploads the Linux binary.
+  - `mcp-binary`: builds `nvim-pilot` 0.8.0 from pinned revision
+    `1442a7b50cafbdbaa0bb31f07238ffdfba1756a8` and uploads the Linux binary.
   - `smoke` matrix: Ubuntu min Neovim `0.10.4` (no MCP; includes non-tui
     verification matrix), Ubuntu tui minimum `0.12.7` (MCP; includes TUI
     verification), Ubuntu stable `0.13.0` full unit/integration/e2e (MCP),
@@ -297,7 +297,7 @@ evidence in [reports/FINAL_REPORT.md](../reports/FINAL_REPORT.md).
 | macOS/Linux Lux archive missing | Unsupported arch; script falls back to `cargo install lux-cli --version 0.55.10 --locked` (ensure Rust 1.88+ / cargo available) |
 | Windows Lux build slow/fails | Windows has no pinned portable Lux archive; uses `rustup toolchain install 1.88.0` + `cargo +1.88.0 install lux-cli --version 0.55.10 --locked` |
 | `lx sync` cannot reach localhost mirror | Check `NO_PROXY=127.0.0.1,localhost` (tests add it) and that Python `http.server`/`git http-backend` works on the runner |
-| `runner_invalid` / MCP tests fail | Ensure `nvim-mcp` artifact was built from pinned revision and is executable on Linux; test builds nvim-mcp per job artifact |
+| `runner_invalid` / MCP tests fail | Ensure `nvim-pilot` artifact was built from pinned revision and is executable on Linux; test builds nvim-pilot per job artifact |
 | tui tests fail on old Neovim | `tui` requires Neovim `>= 0.12.0`; run on the `0.12.7`/`0.13.0` jobs |
 | Network test `test_luarocks_dependency...` fails | Needs access to LuaRocks and the dependency source host; retry or verify proxy configuration |
 | Cache exists but tool missing | Loader scripts check binaries and re-download/re-verify; caches never include `.lux` project trees |

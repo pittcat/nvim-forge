@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from nvim_forge.adapters import LuxAdapter, NvimMcpAdapter, minimal_env
+from nvim_forge.adapters import LuxAdapter, NvimPilotAdapter, minimal_env
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EXIT_ENVIRONMENT,
@@ -87,7 +87,9 @@ def _tool_plans(config: AppConfig) -> list[dict[str, Any]]:
     machine = platform.machine()
     lx_asset = _lx_asset(machine)
     lx_present = LuxAdapter(config.tools.lx, env=minimal_env(config.env)).is_available()
-    mcp_present = NvimMcpAdapter(config.tools.nvim_mcp, env=minimal_env(config.env)).is_available()
+    mcp_present = NvimPilotAdapter(
+        config.tools.nvim_pilot, env=minimal_env(config.env)
+    ).is_available()
     nvim_present = bool(config.tools.nvim)
 
     lx_plan: dict[str, Any] = {
@@ -127,16 +129,16 @@ def _tool_plans(config: AppConfig) -> list[dict[str, Any]]:
             ),
         },
         {
-            "name": "nvim-mcp",
+            "name": "nvim-pilot",
             "required": False,
             "status": "present" if mcp_present else "missing",
-            "source": "nvim-mcp 0.7.2+ release/build (https://github.com/linw1995/nvim-mcp)",
-            "version": ">=0.7.2",
+            "source": "nvim-pilot 0.8.0+ release/build (https://github.com/pittcat/nvim-pilot)",
+            "version": ">=0.8.0",
             "installable": False,
             "action": "manual installation only; required by default new/init unless --no-mcp",
             "manual": (
-                "Install a compatible nvim-mcp >= 0.7.2 from a trusted source and verify "
-                "`nvim-mcp skills list`; Forge never runs remote install scripts."
+                "Install a compatible nvim-pilot >= 0.8.0 from a trusted source and verify "
+                "`nvim-pilot skills list`; Forge never runs remote install scripts."
             ),
         },
         {

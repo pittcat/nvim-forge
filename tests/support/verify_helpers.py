@@ -67,7 +67,7 @@ def make_config(
     return AppConfig(
         cwd=cwd,
         env=base_env,
-        tools=ToolPaths(nvim=nvim, git=git or shutil.which("git"), lx=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=nvim, git=git or shutil.which("git"), lx=None, nvim_pilot=None),
     )
 
 
@@ -145,7 +145,7 @@ def git_head(project: Path, git: str) -> str:
 def make_consumer_bin(tmp_path: Path, nvim: str, git: str) -> Path:
     """Build a PATH that exposes only Neovim, Git and basic system utilities.
 
-    No Python, uv, nvim-forge, Lux or nvim-mcp are exposed. Basic POSIX tools
+    No Python, uv, nvim-forge, Lux or nvim-pilot are exposed. Basic POSIX tools
     (sed, rm, basename, ...) are included because git submodule and vim-plug
     invoke them through the shell during clone/cleanup.
     """
@@ -172,7 +172,7 @@ def make_consumer_bin(tmp_path: Path, nvim: str, git: str) -> Path:
         found = shutil.which(name)
         if found:
             sources.append(found)
-    forbidden = {"python", "python3", "uv", "nvim-forge", "lx", "nvim-mcp"}
+    forbidden = {"python", "python3", "uv", "nvim-forge", "lx", "nvim-pilot"}
     for tool in sources:
         name = Path(tool).name
         if name in forbidden:

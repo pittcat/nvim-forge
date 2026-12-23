@@ -5,7 +5,7 @@ set -euo pipefail
 NVIM_VERSION="${NVIM_VERSION:?NVIM_VERSION is required}"
 LUX_VERSION="${LUX_VERSION:-0.55.10}"
 STYLUA_VERSION="${STYLUA_VERSION:-2.7.0}"
-NVIM_MCP_REV="${NVIM_MCP_REV:-54b3df0fa360e2136af2084729ce6b6ede120f66}"
+NVIM_PILOT_REV="${NVIM_PILOT_REV:-1442a7b50cafbdbaa0bb31f07238ffdfba1756a8}"
 WITH_MCP="${WITH_MCP:-false}"
 RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
 TOOLS_DIR="$RUNNER_TEMP/tools"
@@ -120,14 +120,14 @@ if [ ! -x "$TOOLS_BIN/stylua" ]; then
   ln -sf "$stylua_bin" "$TOOLS_BIN/stylua"
 fi
 
-# --- nvim-mcp (optional; pinned git revision build) ---
-if [ "$WITH_MCP" = "true" ] && [ ! -x "$TOOLS_BIN/nvim-mcp" ]; then
-  if [ -x "$TOOLS_DIR/nvim-mcp/bin/nvim-mcp" ]; then
-    ln -sf "$TOOLS_DIR/nvim-mcp/bin/nvim-mcp" "$TOOLS_BIN/nvim-mcp"
+# --- nvim-pilot (optional; pinned git revision build) ---
+if [ "$WITH_MCP" = "true" ] && [ ! -x "$TOOLS_BIN/nvim-pilot" ]; then
+  if [ -x "$TOOLS_DIR/nvim-pilot/bin/nvim-pilot" ]; then
+    ln -sf "$TOOLS_DIR/nvim-pilot/bin/nvim-pilot" "$TOOLS_BIN/nvim-pilot"
   else
-    cargo install --git https://github.com/pittcat/nvim-mcp \
-      --rev "$NVIM_MCP_REV" --locked --root "$TOOLS_DIR/nvim-mcp" nvim-mcp
-    ln -sf "$TOOLS_DIR/nvim-mcp/bin/nvim-mcp" "$TOOLS_BIN/nvim-mcp"
+    cargo install --git https://github.com/pittcat/nvim-pilot \
+      --rev "$NVIM_PILOT_REV" --locked --root "$TOOLS_DIR/nvim-pilot" nvim-pilot
+    ln -sf "$TOOLS_DIR/nvim-pilot/bin/nvim-pilot" "$TOOLS_BIN/nvim-pilot"
   fi
 fi
 

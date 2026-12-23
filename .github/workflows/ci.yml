@@ -24,7 +24,7 @@ env:
   UV_VERSION: "0.11.7"
   LUX_VERSION: "0.55.10"
   STYLUA_VERSION: "2.7.0"
-  NVIM_MCP_REV: "54b3df0fa360e2136af2084729ce6b6ede120f66"
+  NVIM_PILOT_REV: "1442a7b50cafbdbaa0bb31f07238ffdfba1756a8"
   # Minimum declared by basic/library/agent/rpc templates; tui declares 0.12.0.
   NVIM_MIN: "0.10.4"
   NVIM_TUI_MIN: "0.12.7"
@@ -140,7 +140,7 @@ jobs:
           if-no-files-found: error
 
   mcp-binary:
-    name: Build pinned nvim-mcp binary (Linux)
+    name: Build pinned nvim-pilot binary (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,19 +151,19 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/mcp
-          key: mcp-${{ runner.os }}-${{ runner.arch }}-uv-${{ env.UV_VERSION }}-nvim-${{ env.NVIM_STABLE }}-lux-${{ env.LUX_VERSION }}-stylua-${{ env.STYLUA_VERSION }}-rev-${{ env.NVIM_MCP_REV }}-${{ hashFiles('uv.lock', '**/lux.lock') }}
-      - name: Build nvim-mcp from pinned revision
+          key: mcp-${{ runner.os }}-${{ runner.arch }}-uv-${{ env.UV_VERSION }}-nvim-${{ env.NVIM_STABLE }}-lux-${{ env.LUX_VERSION }}-stylua-${{ env.STYLUA_VERSION }}-rev-${{ env.NVIM_PILOT_REV }}-${{ hashFiles('uv.lock', '**/lux.lock') }}
+      - name: Build nvim-pilot from pinned revision
         run: |
-          if [ ! -x "$RUNNER_TEMP/mcp/bin/nvim-mcp" ]; then
+          if [ ! -x "$RUNNER_TEMP/mcp/bin/nvim-pilot" ]; then
             rustup toolchain install 1.88.0 --profile minimal
-            cargo +1.88.0 install --git https://github.com/pittcat/nvim-mcp \
-              --rev "$NVIM_MCP_REV" --locked --root "$RUNNER_TEMP/mcp" nvim-mcp
+            cargo +1.88.0 install --git https://github.com/pittcat/nvim-pilot \
+              --rev "$NVIM_PILOT_REV" --locked --root "$RUNNER_TEMP/mcp" nvim-pilot
           fi
-          "$RUNNER_TEMP/mcp/bin/nvim-mcp" --version
+          "$RUNNER_TEMP/mcp/bin/nvim-pilot" --version
       - uses: actions/upload-artifact@v4
         with:
-          name: nvim-mcp-linux
-          path: ${{ runner.temp }}/mcp/bin/nvim-mcp
+          name: nvim-pilot-linux
+          path: ${{ runner.temp }}/mcp/bin/nvim-pilot
           if-no-files-found: error
 
   platform-smoke:
@@ -192,7 +192,7 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           lux-version: ${{ env.LUX_VERSION }}
           stylua-version: ${{ env.STYLUA_VERSION }}
-          nvim-mcp-rev: ${{ env.NVIM_MCP_REV }}
+          nvim-pilot-rev: ${{ env.NVIM_PILOT_REV }}
       - name: Sync locked Python environment
         shell: bash
         run: uv sync --locked
@@ -267,16 +267,16 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: false
-      - name: Download pinned nvim-mcp binary
+      - name: Download pinned nvim-pilot binary
         if: matrix.with_mcp
         uses: actions/download-artifact@v4
         with:
-          name: nvim-mcp-linux
-          path: ${{ runner.temp }}/tools/nvim-mcp/bin
-      - name: Ensure nvim-mcp is executable
+          name: nvim-pilot-linux
+          path: ${{ runner.temp }}/tools/nvim-pilot/bin
+      - name: Ensure nvim-pilot is executable
         if: matrix.with_mcp
         shell: bash
-        run: chmod +x "$RUNNER_TEMP/tools/nvim-mcp/bin/nvim-mcp"
+        run: chmod +x "$RUNNER_TEMP/tools/nvim-pilot/bin/nvim-pilot"
       - name: Install pinned tools
         uses: ./.github/actions/setup-tools
         with:
@@ -285,7 +285,7 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           lux-version: ${{ env.LUX_VERSION }}
           stylua-version: ${{ env.STYLUA_VERSION }}
-          nvim-mcp-rev: ${{ env.NVIM_MCP_REV }}
+          nvim-pilot-rev: ${{ env.NVIM_PILOT_REV }}
       - name: Sync locked Python environment
         shell: bash
         run: uv sync --locked
@@ -307,8 +307,8 @@ jobs:
             echo "lx=$(lx --version | head -n 1)"
             echo "stylua=$(stylua --version | head -n 1)"
             echo "python=$(python --version)"
-            if command -v nvim-mcp >/dev/null 2>&1; then
-              echo "nvim-mcp=$(nvim-mcp --version | head -n 1)"
+            if command -v nvim-pilot >/dev/null 2>&1; then
+              echo "nvim-pilot=$(nvim-pilot --version | head -n 1)"
             fi
           } | tee "$RUNNER_TEMP/versions-${{ matrix.name }}.txt"
       - name: Run real tool tests (min)
@@ -376,7 +376,7 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           lux-version: ${{ env.LUX_VERSION }}
           stylua-version: ${{ env.STYLUA_VERSION }}
-          nvim-mcp-rev: ${{ env.NVIM_MCP_REV }}
+          nvim-pilot-rev: ${{ env.NVIM_PILOT_REV }}
       - name: Fetch pinned plugin-manager verification tools
         shell: bash
         run: bash .github/scripts/fetch-verify-tools.sh

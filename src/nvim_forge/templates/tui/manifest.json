@@ -20,7 +20,7 @@
       "lx"
     ],
     "git": "required for installing pinned morph.nvim dependency",
-    "nvim_mcp": "default",
+    "nvim_pilot": "default",
     "runtime_lua_dependencies": [
       {
         "name": "morph-nvim",

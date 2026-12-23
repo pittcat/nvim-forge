@@ -45,7 +45,7 @@ def tool_paths() -> dict[str, str]:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": _require("nvim-mcp"),
+        "nvim_pilot": _require("nvim-pilot"),
     }
 
 
@@ -66,7 +66,7 @@ def _config(
             nvim=tools["nvim"],
             lx=tools["lx"],
             git=tools["git"],
-            nvim_mcp=tools["nvim_mcp"] if with_mcp else None,
+            nvim_pilot=tools["nvim_pilot"] if with_mcp else None,
         ),
     )
 
@@ -182,9 +182,9 @@ def _verify_contract(
 
     if mcp_enabled:
         claude_cfg = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
-        assert claude_cfg["mcpServers"]["nvim"]["command"] == "nvim-mcp"
+        assert claude_cfg["mcpServers"]["nvim"]["command"] == "nvim-pilot"
         codex_cfg = (project / ".codex" / "config.toml").read_text(encoding="utf-8")
-        assert 'command = "nvim-mcp"' in codex_cfg
+        assert 'command = "nvim-pilot"' in codex_cfg
         assert expected_skill_hashes(project / ".agents/skills")
         assert expected_skill_hashes(project / ".claude/skills")
         assert expected_skill_hashes(project / ".agents/skills") == expected_skill_hashes(
@@ -938,7 +938,7 @@ def test_init_restores_missing_verify_scripts_and_never_overwrites_readme(
     config = AppConfig(
         cwd=tmp_path,
         env=env,
-        tools=ToolPaths(nvim=nvim, lx=None, git=git, nvim_mcp=None),
+        tools=ToolPaths(nvim=nvim, lx=None, git=git, nvim_pilot=None),
     )
     created = run_new(
         config,

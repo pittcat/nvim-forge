@@ -9,10 +9,10 @@ required; TTY checks add evidence and never replace native tests.
 | What to verify | Preferred method |
 |---|---|
 | Pure logic, parsing, config validation, state-machine transitions | mini.test (`scripts/test.lua`, `--suite unit`) |
-| Internal state inside an isolated child Neovim | trusted nvim-mcp sandbox after explicit client confirmation; if unavailable, native child-Neovim integration tests |
+| Internal state inside an isolated child Neovim | trusted nvim-pilot sandbox after explicit client confirmation; if unavailable, native child-Neovim integration tests |
 | Keyboard/focus/mode changes, floating windows, rendered screen, notifications or streaming updates | real terminal session with the optional `agent-tty` CLI and the template scenario when present |
 
-- `agent-tty` and nvim-mcp are optional development tools. Never add them to
+- `agent-tty` and nvim-pilot are optional development tools. Never add them to
   `lux.toml`, runtime dependencies or plugin code, and never install them
   automatically.
 - Keep the existing native commands in `AGENTS.md`, `.agents/rules/testing.md`

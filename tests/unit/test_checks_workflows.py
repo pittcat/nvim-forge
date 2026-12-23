@@ -106,13 +106,13 @@ def _make_project(tmp_path: Path) -> Path:
     (project / "selene.toml").write_text('std = "lua51"\n', encoding="utf-8")
     (project / ".mcp.json").write_text(
         json.dumps(
-            {"mcpServers": {"nvim": {"command": "nvim-mcp", "args": ["--connect", "auto"]}}}
+            {"mcpServers": {"nvim": {"command": "nvim-pilot", "args": ["--connect", "auto"]}}}
         ),
         encoding="utf-8",
     )
     (project / ".codex").mkdir()
     (project / ".codex" / "config.toml").write_text(
-        '[mcp_servers.nvim]\ncommand = "nvim-mcp"\nargs = ["--connect", "auto"]\n',
+        '[mcp_servers.nvim]\ncommand = "nvim-pilot"\nargs = ["--connect", "auto"]\n',
         encoding="utf-8",
     )
     (project / "lua" / "demo" / "init.lua").write_text("return {}\n", encoding="utf-8")
@@ -145,7 +145,7 @@ def _config(
             nvim=str(nvim) if nvim else None,
             lx=str(lx) if lx else None,
             git=None,
-            nvim_mcp=None,
+            nvim_pilot=None,
         ),
     )
 

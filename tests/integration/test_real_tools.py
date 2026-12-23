@@ -1,4 +1,4 @@
-"""Real-tool integration tests: execute actual nvim, lx and nvim-mcp binaries."""
+"""Real-tool integration tests: execute actual nvim, lx and nvim-pilot binaries."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ from nvim_forge.adapters import (
     CommandRunner,
     LuxAdapter,
     NeovimAdapter,
-    NvimMcpAdapter,
+    NvimPilotAdapter,
     minimal_env,
 )
-from nvim_forge.adapters.nvim_mcp import EXPECTED_SKILLS, required_skill_resources
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, required_skill_resources
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_OK
 from nvim_forge.workflows.doctor import run_doctor
@@ -193,7 +193,7 @@ def test_real_lux_sync_dependency_free_project_offline(tmp_path: Path, sandbox: 
 def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -> None:
     nvim = _tool("nvim", "NVIM_FORGE_NVIM")
     lx = _tool("lx", "NVIM_FORGE_LX")
-    mcp = _tool("nvim-mcp", "NVIM_FORGE_NVIM_MCP")
+    mcp = _tool("nvim-pilot", "NVIM_FORGE_NVIM_PILOT")
     project = tmp_path / "doctor project"
     project.mkdir()
 
@@ -213,7 +213,7 @@ def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -
     config = AppConfig(
         cwd=project,
         env=env,
-        tools=ToolPaths(nvim=nvim, lx=lx, git=shutil.which("git"), nvim_mcp=mcp),
+        tools=ToolPaths(nvim=nvim, lx=lx, git=shutil.which("git"), nvim_pilot=mcp),
     )
     result = run_doctor(config)
     assert result.exit_code == EXIT_OK, result.message
@@ -222,9 +222,9 @@ def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -
     assert result.data["native_tools"]["nvim"]["status"] == "ok"
     assert result.data["native_tools"]["nvim"]["lua_implementation"] == "luajit"
     assert result.data["native_tools"]["lx"]["status"] == "ok"
-    assert result.data["nvim_mcp"]["status"] == "ok"
-    assert result.data["nvim_mcp"]["skills_subcommand"] is True
-    assert len(result.data["nvim_mcp"]["skills"]) == 9
+    assert result.data["nvim_pilot"]["status"] == "ok"
+    assert result.data["nvim_pilot"]["skills_subcommand"] is True
+    assert len(result.data["nvim_pilot"]["skills"]) == 10
     assert result.data["project"]["detected"] is False
 
     time.sleep(0.05)
@@ -232,9 +232,9 @@ def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -
     assert after == before, "doctor modified user configuration directories"
 
 
-def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
-    mcp = _tool("nvim-mcp", "NVIM_FORGE_NVIM_MCP")
-    adapter = NvimMcpAdapter(mcp, env=minimal_env(dict(os.environ)))
+def test_real_nvim_pilot_skills_install_space_directory(tmp_path: Path) -> None:
+    mcp = _tool("nvim-pilot", "NVIM_FORGE_NVIM_PILOT")
+    adapter = NvimPilotAdapter(mcp, env=minimal_env(dict(os.environ)))
     assert adapter.is_available()
     supported, error = adapter.skills_supported()
     assert supported, error
@@ -261,7 +261,7 @@ def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
     debug_ref = target / "nvim-debug" / "references" / "connection-safety.md"
     assert debug_ref.is_file()
     shared = {
-        (target / "nvim-mcp" / "references" / "connection-safety.md").read_text(encoding="utf-8"),
+        (target / "nvim-pilot" / "references" / "connection-safety.md").read_text(encoding="utf-8"),
         debug_ref.read_text(encoding="utf-8"),
     }
     assert len(shared) == 1, "shared references should expand to identical content"
@@ -275,10 +275,10 @@ def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
     assert "0 created" in repeat.stdout
     assert "0 replaced" in repeat.stdout
 
-    tampered = target / "nvim-mcp" / "SKILL.md"
+    tampered = target / "nvim-pilot" / "SKILL.md"
     original_content = tampered.read_text(encoding="utf-8")
     tampered.write_text("# locally changed\n", encoding="utf-8")
-    extra = target / "nvim-mcp" / "notes.txt"
+    extra = target / "nvim-pilot" / "notes.txt"
     extra.write_text("keep me\n", encoding="utf-8")
     conflict = adapter.install_skills(target)
     assert not conflict.ok
@@ -292,8 +292,8 @@ def test_real_nvim_mcp_skills_install_space_directory(tmp_path: Path) -> None:
     assert extra.read_text(encoding="utf-8") == "keep me\n"
 
 
-def test_real_nvim_mcp_missing_executable_diagnostics() -> None:
-    adapter = NvimMcpAdapter(None, env={"PATH": ""})
+def test_real_nvim_pilot_missing_executable_diagnostics() -> None:
+    adapter = NvimPilotAdapter(None, env={"PATH": ""})
     assert not adapter.is_available()
     supported, error = adapter.skills_supported()
     assert not supported

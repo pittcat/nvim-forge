@@ -326,7 +326,7 @@ def test_forge_verify_matches_native_stages(tmp_path: Path, verify_assets: dict[
             "TERM": "dumb",
             "NO_COLOR": "1",
         },
-        tools=ToolPaths(nvim=nvim, git=git, lx=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=nvim, git=git, lx=None, nvim_pilot=None),
     )
     result = run_verify(
         config,

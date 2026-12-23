@@ -1,4 +1,4 @@
-"""End-to-end real nvim-mcp sandbox debugging scenario on a re-checked-out tui project."""
+"""End-to-end real nvim-pilot sandbox debugging scenario on a re-checked-out tui project."""
 
 from __future__ import annotations
 
@@ -19,8 +19,6 @@ from nvim_forge.workflows.scaffold import run_new
 from tests.support.mcp_stdio import McpStdioClient, ToolResult
 
 pytestmark = [pytest.mark.real_tools, pytest.mark.network]
-
-PINNED_MINI_COMMIT = "40384662369322a4f7dfa9323f91e8b0b17b33f0"
 
 
 def _require(name: str) -> str:
@@ -57,7 +55,7 @@ def _config(cwd: Path, tools: dict[str, str]) -> AppConfig:
             nvim=tools["nvim"],
             lx=lx,
             git=tools["git"],
-            nvim_mcp=tools["nvim_mcp"],
+            nvim_pilot=tools["nvim_pilot"],
         ),
     )
 
@@ -87,26 +85,17 @@ def _sync(project: Path, tools: dict[str, str], sandbox: Path) -> None:
     raise AssertionError(f"lx sync failed after retries: {last.summary()}")
 
 
-def _prepare_mini_upstream(tmp_path: Path, tools: dict[str, str]) -> Path:
-    repo = tmp_path / "mini-upstream"
-    repo.mkdir()
-    env = _clean_env()
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    runner = CommandRunner()
-    for args in (
-        ["init", "-q"],
-        ["remote", "add", "origin", "https://github.com/echasnovski/mini.nvim.git"],
-        ["fetch", "--depth", "1", "origin", PINNED_MINI_COMMIT],
-        ["checkout", "-q", "FETCH_HEAD"],
-    ):
-        result = runner.run([tools["git"], *args], cwd=repo, env=env, timeout=90)
-        assert result.ok, f"git {' '.join(args)} failed: {result.stderr}"
-    source = repo / "lua" / "mini" / "test.lua"
-    assert source.is_file()
-    plugin = tmp_path / "sandbox-deps" / "mini-upstream"
-    target = plugin / "lua" / "mini"
+def _prepare_mini_locked(checkout: Path, tmp_path: Path) -> Path:
+    mini_dirs = list(
+        (checkout / ".lux" / "5.1" / "test_dependencies" / "5.1").glob("*-mini-nvim@v0.18.0*/src")
+    )
+    assert mini_dirs, "mini-nvim v0.18.0 must be present in the checkout .lux tree"
+    source = mini_dirs[0]
+    assert (source / "mini" / "test.lua").is_file()
+    plugin = tmp_path / "sandbox-deps" / "mini-locked"
+    target = plugin / "lua"
     target.mkdir(parents=True)
-    shutil.copy2(source, target / "test.lua")
+    shutil.copytree(source, target, dirs_exist_ok=True)
     return plugin
 
 
@@ -238,8 +227,8 @@ def test_tui_mcp_sandbox_reproduce_fix_and_cleanup(tmp_path: Path) -> None:
     nvim = _require("nvim")
     lx = _require("lx")
     git = _require("git")
-    nvim_mcp = _require("nvim-mcp")
-    tools = {"nvim": nvim, "lx": lx, "git": git, "nvim_mcp": nvim_mcp}
+    nvim_pilot = _require("nvim-pilot")
+    tools = {"nvim": nvim, "lx": lx, "git": git, "nvim_pilot": nvim_pilot}
 
     # 1. Generate a tui project, sync, commit, and re-checkout it (no global Forge skill).
     config = _config(tmp_path, tools)
@@ -278,7 +267,7 @@ def test_tui_mcp_sandbox_reproduce_fix_and_cleanup(tmp_path: Path) -> None:
     ns = names.namespace
     command = names.command_name
     morph_plugin = _prepare_morph_dependency(checkout, tmp_path)
-    mini_plugin = _prepare_mini_upstream(tmp_path, tools)
+    mini_plugin = _prepare_mini_locked(checkout, tmp_path)
     plugin_dirs = [str(checkout), str(morph_plugin), str(mini_plugin)]
 
     # 2. Start a separate working Neovim instance and snapshot its observable state.
@@ -322,7 +311,7 @@ def test_tui_mcp_sandbox_reproduce_fix_and_cleanup(tmp_path: Path) -> None:
             "XDG_DATA_HOME": str(mcp_home / ".local" / "share"),
             "XDG_STATE_HOME": str(mcp_home / ".local" / "state"),
             "XDG_CACHE_HOME": str(mcp_home / ".cache"),
-            "PATH": os.pathsep.join([str(Path(nvim_mcp).parent), mcp_env.get("PATH", "")]),
+            "PATH": os.pathsep.join([str(Path(nvim_pilot).parent), mcp_env.get("PATH", "")]),
         }
     )
     mcp_env.pop("NVIM", None)

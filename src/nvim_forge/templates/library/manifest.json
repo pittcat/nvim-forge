@@ -20,7 +20,7 @@
     ],
     "lua_interpreter": "optional (lua 5.1 or LuaJIT for standalone pure-Lua checks)",
     "git": "optional",
-    "nvim_mcp": "default",
+    "nvim_pilot": "default",
     "runtime_lua_dependencies": [],
     "test_lua_dependencies": [
       {

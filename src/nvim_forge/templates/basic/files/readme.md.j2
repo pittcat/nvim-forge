@@ -239,7 +239,7 @@ CI example (generated project, no Forge):
   (`v0.18.0`, via Git) and installed into the project tree by `lx sync`. It is
   not required by plugin consumers and is not bundled into the runtime package.
 - Optional: `stylua`, `selene` for formatting/linting.
-- Optional: `nvim-mcp` plus a configured Agent client for sandbox debugging
+- Optional: `nvim-pilot` plus a configured Agent client for sandbox debugging
   (see `.agents/rules/debugging.md`).
 
 ## Native workflow
@@ -323,8 +323,8 @@ requires the module and reports status via `vim.notify`.
 | `doc/{{ namespace }}.txt` | Neovim help |
 | `lux.toml` / `lux.lock` | Lux manifest and lockfile (commit `lux.lock`) |
 | `.agents/rules/` | Shared project rules for humans and AI agents |
-| `.agents/skills/`, `.claude/skills/` | Upstream nvim-mcp skills (when MCP integration is enabled) |
-| `.mcp.json`, `.codex/config.toml` | Local stdio `nvim-mcp` client configs (when enabled) |
+| `.agents/skills/`, `.claude/skills/` | Upstream nvim-pilot skills (when MCP integration is enabled) |
+| `.mcp.json`, `.codex/config.toml` | Local stdio `nvim-pilot` client configs (when enabled) |
 
 ## Adding a feature (example command)
 

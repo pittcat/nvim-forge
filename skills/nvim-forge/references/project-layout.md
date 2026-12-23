@@ -4,9 +4,9 @@
 project/
   AGENTS.md, CLAUDE.md        # same generated content; read before editing
   .agents/rules/*.md           # shared rules (architecture, lua-style, neovim-api, dependencies, testing, debugging, interactive-testing)
-  .agents/skills/<name>/       # upstream nvim-mcp skills (when MCP enabled)
+  .agents/skills/<name>/       # upstream nvim-pilot skills (when MCP enabled)
   .claude/skills/<name>/       # same upstream skills for Claude Code (when MCP enabled)
-  .mcp.json                    # Claude Code project stdio config (nvim-mcp --connect auto)
+  .mcp.json                    # Claude Code project stdio config (nvim-pilot --connect auto)
   .codex/config.toml           # Codex project stdio config ([mcp_servers.nvim])
   lua/<namespace>/...          # plugin/library implementation
   plugin/<namespace>.lua       # lightweight entry (not for library)
@@ -28,7 +28,7 @@ project/
 - Generated scenario files are Markdown for humans/agents, not native test
   discovery targets; `scripts/test.lua` only collects `test_*.lua` suites.
 - `new`/`init` never include the global `nvim-forge` skill in a project.
-- Project skills come from the installed `nvim-mcp` binary at generation/init
+- Project skills come from the installed `nvim-pilot` binary at generation/init
   time (never copied from a source checkout); re-running default `init`
   verifies/repairs completeness.
 - After entering the project, prefer its `AGENTS.md`/`CLAUDE.md`, rules,

@@ -239,7 +239,7 @@ def _config(
     return AppConfig(
         cwd=cwd,
         env=env or {},
-        tools=ToolPaths(nvim=nvim, git="git", lx=None, nvim_mcp=None),
+        tools=ToolPaths(nvim=nvim, git="git", lx=None, nvim_pilot=None),
     )
 
 

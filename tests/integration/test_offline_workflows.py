@@ -35,7 +35,7 @@ def tool_paths() -> dict[str, str]:
         "nvim": _require("nvim"),
         "lx": _require("lx"),
         "git": _require("git"),
-        "nvim_mcp": shutil.which("nvim-mcp") or "",
+        "nvim_pilot": shutil.which("nvim-pilot") or "",
     }
 
 
@@ -47,7 +47,7 @@ def _config(project: Path, tools: dict[str, str], *, env: dict[str, str]) -> App
             nvim=tools["nvim"],
             lx=tools["lx"],
             git=tools["git"],
-            nvim_mcp=tools["nvim_mcp"],
+            nvim_pilot=tools["nvim_pilot"],
         ),
     )
 

@@ -21,7 +21,7 @@
     ],
     "network": "none (stdio only)",
     "git": "optional",
-    "nvim_mcp": "default",
+    "nvim_pilot": "default",
     "runtime_lua_dependencies": [],
     "test_lua_dependencies": [
       {

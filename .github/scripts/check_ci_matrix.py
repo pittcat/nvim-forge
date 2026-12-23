@@ -17,7 +17,7 @@ def check_workflow(path: Path) -> list[str]:
     problems: list[str] = []
     requirements = {
         "Linux smoke matrix": ("ubuntu-latest", "smoke:", "linux-full-nvim-stable"),
-        "Linux-only MCP build job": ("mcp-binary:", "nvim-mcp-linux"),
+        "Linux-only MCP build job": ("mcp-binary:", "nvim-pilot-linux"),
         "macOS native job": ("platform-smoke:", "macos-14", "macos-arm64"),
         "Windows native job": ("platform-smoke:", "windows-latest", "windows-x64"),
         "Platform no-MCP flow": (

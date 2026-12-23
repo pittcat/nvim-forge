@@ -107,7 +107,7 @@ def new_command(
     ] = None,
     no_mcp: Annotated[
         bool,
-        typer.Option("--no-mcp", help="Skip nvim-mcp client configs and project skills."),
+        typer.Option("--no-mcp", help="Skip nvim-pilot client configs and project skills."),
     ] = False,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Preview actions without writing to disk.")
@@ -147,7 +147,7 @@ def init_command(
     ] = None,
     no_mcp: Annotated[
         bool,
-        typer.Option("--no-mcp", help="Skip nvim-mcp client configs and project skills."),
+        typer.Option("--no-mcp", help="Skip nvim-pilot client configs and project skills."),
     ] = False,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Preview actions and conflicts without writing.")

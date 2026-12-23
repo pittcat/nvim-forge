@@ -9,7 +9,7 @@ generated plugin projects. `mise` and `nvelope` are explicitly not used.
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - For project generation and workflows: Neovim, Lux (`lx`), Git
-- Optional: `nvim-mcp` (installed project skills and Agent client configuration)
+- Optional: `nvim-pilot` (installed project skills and Agent client configuration)
 
 Generated plugin users do **not** need Python, uv or nvim-forge to run a
 published plugin.
@@ -37,7 +37,7 @@ uv run pytest
 
 ```bash
 # Default: validates with real Neovim, writes files in a staging directory,
-# installs nvim-mcp client configs + project skills, then lands atomically.
+# installs nvim-pilot client configs + project skills, then lands atomically.
 uv run nvim-forge new awesome.nvim
 uv run nvim-forge new awesome.nvim --template basic --path ./projects
 
@@ -74,7 +74,7 @@ existing project directory itself. Name normalization previews the mapping:
 `awesome`, plugin file `plugin/awesome.lua`.
 
 Generated projects contain `AGENTS.md` + `CLAUDE.md` pointing to the same
-`.agents/rules/`, local nvim-mcp skills in `.agents/skills/` and
+`.agents/rules/`, local nvim-pilot skills in `.agents/skills/` and
 `.claude/skills/`, `.mcp.json` + `.codex/config.toml` (when MCP is enabled),
 native tests (`tests/smoke.lua`), `scripts/dev.lua`, `scripts/verify.lua` plus
 `scripts/verify/managers.lua` and `scripts/verify/feature.lua` (native
@@ -164,8 +164,8 @@ uv run nvim-forge skill uninstall --target-dir ./tmp-skills
 The skill source is `skills/nvim-forge/SKILL.md` plus eight on-demand
 references (`cli`, `templates`, `project-layout`, `dependencies`,
 `development`, `testing`, `mcp-integration`, `release`). Project skills are
-separate and come from `nvim-mcp`; generated projects never contain the
-`nvim-forge` skill. See [docs/compatibility/nvim-mcp.md](docs/compatibility/nvim-mcp.md)
+separate and come from `nvim-pilot`; generated projects never contain the
+`nvim-forge` skill. See [docs/compatibility/nvim-pilot.md](docs/compatibility/nvim-pilot.md)
 for the validated MCP sandbox workflow and client verification status.
 
 ## CLI contract

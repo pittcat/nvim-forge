@@ -41,7 +41,7 @@ def _config(cwd: Path, tools: dict[str, str]) -> AppConfig:
             nvim=tools["nvim"],
             lx=tools["lx"],
             git=tools["git"],
-            nvim_mcp=tools.get("nvim_mcp"),
+            nvim_pilot=tools.get("nvim_pilot"),
         ),
     )
 
