@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, KNOWN_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_OK
 from nvim_forge.workflows.doctor import run_doctor
@@ -16,7 +16,7 @@ def _write_script(path: Path, body: str) -> Path:
     return path
 
 
-def _make_fake_tools(base: Path) -> dict[str, Path]:
+def _make_fake_tools(base: Path, names: list[str] | None = None) -> dict[str, Path]:
     base.mkdir(parents=True, exist_ok=True)
     nvim = _write_script(
         base / "nvim",
@@ -51,12 +51,12 @@ else:
 """,
     )
     git = _write_script(base / "git", 'print("git version 2.45.0")\n')
-    names = list(EXPECTED_SKILLS)
+    skill_names = list(EXPECTED_SKILLS) if names is None else names
     mcp = _write_script(
         base / "nvim-pilot",
         f"""
 import os, sys
-names = {names!r}
+names = {skill_names!r}
 if "--version" in sys.argv:
     print("nvim-pilot 0.8.0 (sha:test)")
 elif sys.argv[1:3] == ["skills", "list"]:
@@ -221,3 +221,73 @@ def test_doctor_project_section_valid_and_invalid_configs(tmp_path: Path) -> Non
     assert project2["client_configs"]["codex"]["status"] == "invalid"
     missing_dirs = {d["status"] for d in [project2["skills"]["agents"]]}
     assert missing_dirs == {"incomplete"}
+
+
+def test_doctor_reports_core_skill_missing_without_denying_skills_command(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    names = [name for name in KNOWN_SKILLS if name != "nvim-debug"]
+    tools = _make_fake_tools(tmp_path / "bin", names)
+    result = run_doctor(_config(tmp_path, tools, str(tmp_path / "bin")))
+    assert result.exit_code == EXIT_OK, result.message
+    assert result.data is not None
+    info = result.data["nvim_pilot"]
+    assert info["status"] == "incomplete"
+    assert info["skills_subcommand"] is True
+    assert info["skills_list_ok"] is True
+    assert info["core_skills_missing"] == ["nvim-debug"]
+    codes = {d.code for d in result.diagnostics}
+    assert "nvim_pilot_core_skills_missing" in codes
+    assert "nvim_pilot_incompatible" not in codes
+
+
+def test_doctor_warns_optional_skill_missing_without_blocking(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    names = [name for name in KNOWN_SKILLS if name != "nvim-performance"]
+    tools = _make_fake_tools(tmp_path / "bin", names)
+    result = run_doctor(_config(tmp_path, tools, str(tmp_path / "bin")))
+    assert result.exit_code == EXIT_OK, result.message
+    assert result.data is not None
+    info = result.data["nvim_pilot"]
+    assert info["status"] == "ok"
+    assert info["skills_subcommand"] is True
+    assert "nvim-performance" in info["optional_skills_missing"]
+    codes = {d.code for d in result.diagnostics}
+    assert "nvim_pilot_optional_skills_missing" in codes
+    assert "nvim_pilot_incompatible" not in codes
+
+
+def test_doctor_static_project_skill_check_states_limitations(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "lux.toml").write_text('package = "x"\n', encoding="utf-8")
+    for rel in (".agents/skills", ".claude/skills"):
+        for name in ("nvim-pilot", "nvim-debug", "nvim-plugin-dev"):
+            directory = project / rel / name
+            directory.mkdir(parents=True)
+            (directory / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+    tools = _make_fake_tools(tmp_path / "bin")
+    config = _config(tmp_path, tools, "")
+    config = AppConfig(
+        cwd=config.cwd,
+        env=config.env,
+        tools=ToolPaths(
+            nvim=str(tools["nvim"]),
+            lx=str(tools["lx"]),
+            git=str(tools["git"]),
+            nvim_pilot=None,
+        ),
+    )
+    result = run_doctor(config)
+    assert result.data is not None
+    skills = result.data["project"]["skills"]
+    for key in ("agents", "claude_code"):
+        info = skills[key]
+        assert info["status"] == "unverified"
+        assert info["complete"] is False
+        assert info["method"] == "static"
+        assert set(info["visible_skills"]) == {"nvim-pilot", "nvim-debug", "nvim-plugin-dev"}
+        assert "limitations" in info

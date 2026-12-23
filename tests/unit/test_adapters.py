@@ -13,7 +13,10 @@ from nvim_forge.adapters.git import GitAdapter
 from nvim_forge.adapters.lux import LuxAdapter
 from nvim_forge.adapters.neovim import NeovimAdapter, classify_native_load_error
 from nvim_forge.adapters.nvim_pilot import (
+    CORE_SKILLS,
     EXPECTED_SKILLS,
+    KNOWN_SKILLS,
+    OPTIONAL_SKILLS,
     NvimPilotAdapter,
     parse_install_output,
     parse_skills_list,
@@ -301,6 +304,12 @@ def test_git_adapter_missing_executable() -> None:
 SKILLS_LIST_OUTPUT = "\n".join(f"{name}\tsome description" for name in EXPECTED_SKILLS) + "\n"
 
 
+def test_known_skill_catalog_splits_core_and_optional() -> None:
+    assert set(CORE_SKILLS) | set(OPTIONAL_SKILLS) == set(KNOWN_SKILLS)
+    assert not set(CORE_SKILLS) & set(OPTIONAL_SKILLS)
+    assert EXPECTED_SKILLS == KNOWN_SKILLS
+
+
 def test_parse_skills_list() -> None:
     entries = parse_skills_list(SKILLS_LIST_OUTPUT)
     assert [entry.name for entry in entries] == list(EXPECTED_SKILLS)
@@ -374,31 +383,124 @@ def test_nvim_pilot_adapter_missing_and_unsupported_skills() -> None:
     result = adapter.install_skills("/tmp/x")
     assert result.failure_kind == "missing_executable"
 
-    runner = RecordingRunner(
-        [
-            CommandResult(argv=("nvim-pilot",), returncode=1, stderr="unknown subcommand: skills"),
-        ]
+    unsupported = CommandResult(
+        argv=("nvim-pilot",), returncode=1, stderr="unknown subcommand: skills"
     )
-    supported, err = NvimPilotAdapter("/bin/nvim-pilot", runner=runner).skills_supported()
+    runner = RecordingRunner([unsupported])
+    listing = NvimPilotAdapter("/bin/nvim-pilot", runner=runner).inspect_skills_list()
+    assert not listing.command_available and not listing.ok
+    assert "unknown subcommand" in (listing.error or "")
+    supported, err = NvimPilotAdapter(
+        "/bin/nvim-pilot", runner=RecordingRunner([unsupported])
+    ).skills_supported()
     assert not supported and "unknown subcommand" in (err or "")
 
-    runner2 = RecordingRunner(
+    partial = CommandResult(argv=("nvim-pilot",), returncode=0, stdout="nvim-pilot\tdesc\n")
+    runner2 = RecordingRunner([partial])
+    listing2 = NvimPilotAdapter("/bin/nvim-pilot", runner=runner2).inspect_skills_list()
+    assert listing2.command_available and listing2.ok
+    assert listing2.core_missing == tuple(name for name in CORE_SKILLS if name != "nvim-pilot")
+    supported2, err2 = NvimPilotAdapter(
+        "/bin/nvim-pilot", runner=RecordingRunner([partial])
+    ).skills_supported()
+    assert not supported2 and "missing core skills" not in (err2 or "")
+    assert "missing core entries" in (err2 or "")
+
+    # Optional-only differences never make the skills command unavailable.
+    all_names = ["nvim-pilot", "nvim-debug", "nvim-plugin-dev", "nvim-performance"]
+    runner3 = RecordingRunner(
         [
-            CommandResult(argv=("nvim-pilot",), returncode=0, stdout="nvim-pilot\tdesc\n"),
+            CommandResult(
+                argv=("nvim-pilot",),
+                returncode=0,
+                stdout="\n".join(f"{name}\tdesc" for name in all_names) + "\n",
+            )
         ]
     )
-    supported2, err2 = NvimPilotAdapter("/bin/nvim-pilot", runner=runner2).skills_supported()
-    assert not supported2 and "missing expected entries" in (err2 or "")
+    listing3 = NvimPilotAdapter("/bin/nvim-pilot", runner=runner3).inspect_skills_list()
+    assert listing3.ok and not listing3.core_missing
+    assert "nvim-performance" not in listing3.optional_missing
+    assert set(listing3.optional_missing) == set(OPTIONAL_SKILLS) - {"nvim-performance"}
 
 
-def test_static_check_skills_dir(tmp_path: Path) -> None:
+def test_parse_install_output_rejects_unparseable_preview() -> None:
+    plan = parse_install_output("/tmp/dir", "garbage line\n", 0, "")
+    assert not plan.valid
+    assert plan.parse_error and "unexpected install output line" in plan.parse_error
+    empty = parse_install_output("/tmp/dir", "", 0, "")
+    assert empty.parse_error is None
+    # inspect_skills_dir treats an empty preview as an error, not a complete plan.
+    runner = RecordingRunner([CommandResult(argv=("nvim-pilot",), returncode=0, stdout="")])
+    inspected = NvimPilotAdapter("/bin/nvim-pilot", runner=runner).inspect_skills_dir(
+        Path("/tmp/dir")
+    )
+    assert not inspected.valid
+    assert inspected.parse_error and "no managed files" in inspected.parse_error
+
+
+def test_inspect_skills_dir_validates_managed_paths(tmp_path: Path) -> None:
+    skills = tmp_path / "skills"
+    runner = RecordingRunner(
+        [
+            CommandResult(
+                argv=("nvim-pilot",),
+                returncode=0,
+                stdout=(
+                    f"create    {skills / 'nvim-pilot' / 'SKILL.md'}\n"
+                    f"create    {skills / 'nvim-new-skill' / 'SKILL.md'}\n"
+                    "summary: 2 create, 0 replace, 0 skip, 0 conflict\n"
+                ),
+            )
+        ]
+    )
+    plan = NvimPilotAdapter("/bin/nvim-pilot", runner=runner).inspect_skills_dir(skills)
+    assert plan.valid and not plan.complete
+    assert plan.managed_files == ("nvim-pilot/SKILL.md", "nvim-new-skill/SKILL.md")
+
+    escape_runner = RecordingRunner(
+        [
+            CommandResult(
+                argv=("nvim-pilot",),
+                returncode=0,
+                stdout=f"create    {tmp_path / 'outside' / 'SKILL.md'}\n",
+            )
+        ]
+    )
+    escaped = NvimPilotAdapter("/bin/nvim-pilot", runner=escape_runner).inspect_skills_dir(skills)
+    assert not escaped.valid
+    assert escaped.parse_error and "escapes" in escaped.parse_error
+
+    link_runner = RecordingRunner(
+        [
+            CommandResult(
+                argv=("nvim-pilot",),
+                returncode=0,
+                stdout=f"create    {skills / 'nvim-pilot' / 'SKILL.md'}\n",
+            )
+        ]
+    )
+    skills.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (skills / "nvim-pilot").symlink_to(outside, target_is_directory=True)
+    linked = NvimPilotAdapter("/bin/nvim-pilot", runner=link_runner).inspect_skills_dir(skills)
+    assert not linked.valid
+    assert linked.parse_error and "symbolic link" in linked.parse_error
+
+
+def test_static_check_skills_dir_reports_visible_entries_and_limits(tmp_path: Path) -> None:
     result = NvimPilotAdapter.static_check_skills_dir(tmp_path / "skills")
-    assert not result["complete"]
+    assert result["complete"] is False
     assert result["exists"] is False
+    assert result["visible_skills"] == []
+    assert "limitations" in result
     skills_dir = tmp_path / "skills"
-    for name in EXPECTED_SKILLS:
+    for name in KNOWN_SKILLS:
         (skills_dir / name).mkdir(parents=True)
         (skills_dir / name / "SKILL.md").write_text("# skill\n", encoding="utf-8")
     result2 = NvimPilotAdapter.static_check_skills_dir(skills_dir)
-    assert result2["complete"]
-    assert result2["missing_skills"] == []
+    # Static inspection lists visible entries but cannot prove install completeness.
+    assert result2["complete"] is False
+    assert result2["visible_skills"] == sorted(KNOWN_SKILLS)
+    assert result2["core_skills_missing"] == []
+    assert "cannot confirm managed files" in result2["limitations"]

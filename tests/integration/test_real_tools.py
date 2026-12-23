@@ -17,7 +17,7 @@ from nvim_forge.adapters import (
     NvimPilotAdapter,
     minimal_env,
 )
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, required_skill_resources
+from nvim_forge.adapters.nvim_pilot import CORE_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import EXIT_OK
 from nvim_forge.workflows.doctor import run_doctor
@@ -224,7 +224,10 @@ def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -
     assert result.data["native_tools"]["lx"]["status"] == "ok"
     assert result.data["nvim_pilot"]["status"] == "ok"
     assert result.data["nvim_pilot"]["skills_subcommand"] is True
-    assert len(result.data["nvim_pilot"]["skills"]) == 10
+    assert result.data["nvim_pilot"]["skills_list_ok"] is True
+    listed = {item["name"] for item in result.data["nvim_pilot"]["skills"]}
+    assert set(CORE_SKILLS) <= listed
+    assert result.data["nvim_pilot"]["core_skills_missing"] == []
     assert result.data["project"]["detected"] is False
 
     time.sleep(0.05)
@@ -232,43 +235,41 @@ def test_real_doctor_with_real_tools_and_user_config_unchanged(tmp_path: Path) -
     assert after == before, "doctor modified user configuration directories"
 
 
-def test_real_nvim_pilot_skills_install_space_directory(tmp_path: Path) -> None:
+def test_real_nvim_pilot_skills_list_matches_install_preview_and_install(
+    tmp_path: Path,
+) -> None:
     mcp = _tool("nvim-pilot", "NVIM_FORGE_NVIM_PILOT")
     adapter = NvimPilotAdapter(mcp, env=minimal_env(dict(os.environ)))
     assert adapter.is_available()
-    supported, error = adapter.skills_supported()
-    assert supported, error
+    listing = adapter.inspect_skills_list()
+    assert listing.ok and listing.command_available
+    assert not listing.core_missing
+    listed_names = set(listing.names)
+    assert set(CORE_SKILLS) <= listed_names
 
     base = tmp_path / "nvim mcp space 空 格"
     target = base / "agents skills"
     dry_dir = base / "dry run dir"
     plan = adapter.inspect_skills_dir(dry_dir)
+    assert plan.valid
     assert plan.creates
+    assert plan.managed_files
     assert not dry_dir.exists(), "dry-run must not create directories"
+    preview_tops = {rel.split("/", 1)[0] for rel in plan.managed_files}
+    assert listed_names <= preview_tops, "every listed skill must appear in install preview"
 
     result = adapter.install_skills(target)
     assert result.ok, result.summary()
-    files = sorted(p for p in target.rglob("*") if p.is_file())
-    assert files
-    for name in EXPECTED_SKILLS:
-        assert (target / name / "SKILL.md").is_file(), name
-        for resource in required_skill_resources(target / name):
-            assert (target / name / resource).is_file(), f"{name}/{resource}"
-    for ref in ("exploration.md", "ui-testing.md", "mini-test.md", "regression.md"):
-        assert (target / "nvim-plugin-dev" / "references" / ref).is_file()
-    for template in ("minimal_init.lua", "test_plugin.lua", "test_ui.lua"):
-        assert (target / "nvim-plugin-dev" / "templates" / template).is_file()
-    debug_ref = target / "nvim-debug" / "references" / "connection-safety.md"
-    assert debug_ref.is_file()
-    shared = {
-        (target / "nvim-pilot" / "references" / "connection-safety.md").read_text(encoding="utf-8"),
-        debug_ref.read_text(encoding="utf-8"),
-    }
-    assert len(shared) == 1, "shared references should expand to identical content"
+    for rel in plan.managed_files:
+        path = target / rel
+        assert path.is_file() and not path.is_symlink(), rel
+    for name in listed_names:
+        assert any(rel.startswith(name + "/") for rel in plan.managed_files), name
 
     complete_plan = adapter.inspect_skills_dir(target)
-    assert complete_plan.complete
-    assert not complete_plan.creates
+    assert complete_plan.valid and complete_plan.complete
+    assert not complete_plan.creates and not complete_plan.conflicts
+    assert set(complete_plan.managed_files) == set(plan.managed_files)
 
     repeat = adapter.install_skills(target)
     assert repeat.ok

@@ -40,7 +40,7 @@ are a deterministic in-process fixture and a local JSON-line mock CLI.
 | Change session state machine/events/cancel/timeout | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
 | Add/change a transport (fixture/cli/custom) | `.agents/rules/architecture.md`, `.agents/rules/neovim-api.md` |
 | Change streaming UI/window/keymaps/cleanup | `.agents/rules/neovim-api.md`, `.agents/rules/testing.md` |
-| Reproduce or fix streaming UI state, rendering or cancel-key issues | `.agents/rules/interactive-testing.md`, `tests/scenarios/stream.md` |
+| Reproduce or fix streaming UI state, rendering or cancel-key issues | `.agents/rules/testing.md`, `.agents/rules/debugging.md`, `tests/scenarios/stream.md` |
 | Tests / mock CLI protocol | `.agents/rules/testing.md` |
 | Dependencies / release | `.agents/rules/dependencies.md` |
 | Reproduce a failure | `.agents/rules/debugging.md` |
@@ -96,6 +96,11 @@ selene .
 
 ## Debugging and MCP
 
-Native debugging: `.agents/rules/debugging.md`. MCP configs/skills (if present)
-still require client trust/tool verification; this project never contains the
-global `nvim-forge` skill.
+Native debugging: `.agents/rules/debugging.md`; native tests and
+`scripts/dev.lua` work without MCP or optional tools. If project MCP configs
+and upstream skills are installed, client trust and tool verification are still
+required inside the client. When authorized, use `nvim-pilot` to connect,
+`nvim-plugin-dev` to reproduce a plugin fix in an isolated instance and
+`nvim-debug` for read-only working-instance diagnosis; otherwise follow the
+native rules and `tests/scenarios/stream.md`, and report automation as
+unverified. This project never contains the global `nvim-forge` skill.

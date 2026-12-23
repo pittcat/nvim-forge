@@ -17,9 +17,10 @@ explicit `--template`.
 - `src/nvim_forge/templates/_shared/files/`: `.gitignore`, `.luarc.json`,
   `stylua.toml`, `selene.toml`, `tests/minimal_init.lua`, `scripts/test.lua`,
   `scripts/dev.lua`, `scripts/verify.lua`, `scripts/verify/managers.lua`,
-  `rule_interactive_testing.md.j2` — referenced by every manifest via
-  `shared/files/...` (`scaffolding/manifest.py` resolves shared sources;
-  `scaffolding/render.py` loads all template sources from packaged resources).
+  `rule_testing_common.md.j2`, `rule_debugging_common.md.j2` — referenced by
+  every manifest via `shared/files/...` (`scaffolding/manifest.py` resolves
+  shared sources; `scaffolding/render.py` loads all template sources from
+  packaged resources).
 - Shared Python layers reused by all templates: manifest loading/validation,
   Jinja2 `StrictUndefined` rendering with path/residue checks, LuaJIT syntax
   validation via Neovim, atomic `new`, transactional `init`, MCP config
@@ -110,14 +111,16 @@ Feature flags exposed via `templates --json` (`features` field):
 
 ## Interactive testing guidance
 
-Every template generates `.agents/rules/interactive-testing.md` and lists it
-in `templates --json` `rules`; both `AGENTS.md` and `CLAUDE.md` reference it,
-and `rule_testing.md`/`rule_debugging.md` link to the shared workflow. The rule
-covers choosing between mini.test, trusted nvim-pilot checks and real terminal
-verification; reproducing before fixing with recorded steps and terminal size;
-sending real keys instead of Lua callbacks; bounded waits and hit-enter prompt
-handling; isolated `scripts/dev.lua` sessions and cleanup on success, failure,
-timeout and cancellation; and separate native/TTY/MCP/cleanup reporting.
+Forge generates project loading, development, testing and acceptance knowledge;
+it does not duplicate general debugging or terminal automation instructions.
+Every template generates `.agents/rules/testing.md` and
+`.agents/rules/debugging.md`, and both `AGENTS.md` and `CLAUDE.md` link to
+those local rules. `tui` generates `tests/scenarios/panel.md` and `agent`
+generates `tests/scenarios/stream.md`; other templates have no scenario file.
+Each scenario is written for people and agents directly: preconditions, real
+inputs (keys), expected visible results, failure criteria and exit/cleanup
+conditions. It does not contain terminal-tool commands, session handles or
+screenshot pipelines.
 
 | Template | Interactive trigger | Scenario |
 |---|---|---|
@@ -127,21 +130,36 @@ timeout and cancellation; and separate native/TTY/MCP/cleanup reporting.
 | `agent` | Streaming UI state, rendering and cancel key | `tests/scenarios/stream.md` |
 | `rpc` | User-visible command, status message, window or screen output | none |
 
-`agent-tty` is optional: generated projects never add it to `lux.toml`,
-runtime dependencies or Forge CLI commands, and never install it
-automatically. The guidance requires reading `agent-tty skills get agent-tty`,
-using an isolated `AGENT_TTY_HOME`, checking `agent-tty doctor --json`
-(including exit code, top-level `ok`, `result.ok` and individual capabilities;
-top-level `ok` can stay true while `result.ok` is false or a screenshot
-capability is degraded, for example missing Chromium) and reporting missing
-tools or capabilities as unverified. Failed waits are recognized from
-non-zero exit codes or `result.timedOut: true` / `result.matched: false`, not
-only from envelope `ok`. `tests/scenarios/*.md` are human/agent scenarios
-outside `scripts/test.lua` discovery, so native tests still run without
-`agent-tty`. Older projects with differing entries, rules or same-named
-scenario files report `init` conflicts: preview with `--dry-run`, compare
-against a temporary new project and merge manually; there is no automatic
-overwrite or automatic upgrade.
+Generic debugging, interactive operation, authorization flow and cleanup are
+owned by the installed upstream nvim-pilot skills
+(`nvim-plugin-dev` for isolated plugin reproduction, `nvim-pilot` for
+connection, `nvim-debug` for read-only diagnosis); Forge only keeps the task
+entry points, project constraints and explicit authorization prerequisites.
+The known skill names and purposes for routing live in the bundled skill's
+`references/mcp-integration.md`, and templates only mention the upstream
+skills relevant to their debugging entry. Known core entries are
+`nvim-pilot`, `nvim-plugin-dev` and `nvim-debug`; the other known entries are
+optional recommendations. Missing optional entries warn without blocking
+creation, while missing core entries stop default `new`/`init` before writing
+and point at `--no-mcp`. Upstream additions, optional removals and reference
+reordering do not require Forge changes.
+
+No optional terminal automation tool or MCP is required: generated projects
+never add optional tools to `lux.toml` or runtime dependencies, native
+`scripts/test.lua` suites and smoke checks remain mandatory, and scenario steps
+can be performed manually in a real terminal. `tests/scenarios/*.md` are
+human/agent documentation outside `scripts/test.lua` discovery. Installation
+completeness is checked from nvim-pilot's `skills list` entries and its
+`skills install --dry-run` managed file list (inside the target directory, no
+symlink or traversal escape), not from Markdown text or a pinned file count.
+
+Older projects may contain a historical `.agents/rules/interactive-testing.md`,
+older scenario text or differing entries/rules. `init` preserves user content:
+historical files outside the current rendered manifest are left untouched,
+while differing current engineering files such as a customized scenario appear
+in the migration differences. Preview with `--dry-run`, compare against a
+temporary new project and merge manually; there is no automatic overwrite,
+automatic deletion or automatic upgrade path.
 
 ## Dependency matrix
 

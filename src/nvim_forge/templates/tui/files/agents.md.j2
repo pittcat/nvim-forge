@@ -37,7 +37,7 @@ Targets Neovim >= {{ min_nvim }} (LuaJIT).
 | Change panel component/keys/state | `.agents/rules/architecture.md`, `.agents/rules/neovim-api.md`, `.agents/rules/lua-style.md` |
 | Change window/keymap/automcd cleanup | `.agents/rules/neovim-api.md`, `.agents/rules/testing.md` |
 | UI screenshots and tests | `.agents/rules/testing.md` |
-| Reproduce or fix panel keys, focus, resize or rendering issues | `.agents/rules/interactive-testing.md`, `tests/scenarios/panel.md` |
+| Reproduce or fix panel keys, focus, resize or rendering issues | `.agents/rules/testing.md`, `.agents/rules/debugging.md`, `tests/scenarios/panel.md` |
 | Dependencies (morph.nvim pin) / release | `.agents/rules/dependencies.md` |
 | Reproduce a failure | `.agents/rules/debugging.md` |
 
@@ -95,6 +95,11 @@ selene .
 
 ## Debugging and MCP
 
-Native debugging: `.agents/rules/debugging.md`. MCP project configs/skills (if
-present) require client trust and tool verification; this project never
-contains the global `nvim-forge` skill.
+Native debugging: `.agents/rules/debugging.md`; native tests and
+`scripts/dev.lua` work without MCP or optional tools. If project MCP configs
+and upstream skills are installed, client trust and tool verification are still
+required inside the client. When authorized, use `nvim-pilot` to connect,
+`nvim-plugin-dev` to reproduce a plugin fix in an isolated instance and
+`nvim-debug` for read-only working-instance diagnosis; otherwise follow the
+native rules and the project scenario when present, and report automation as
+unverified. This project never contains the global `nvim-forge` skill.

@@ -17,9 +17,16 @@ from nvim_forge.adapters import (
     NvimPilotAdapter,
     minimal_env,
 )
+from nvim_forge.adapters.nvim_pilot import (
+    CORE_SKILLS,
+    SKILL_PURPOSES,
+    SkillListingResult,
+)
 from nvim_forge.config import AppConfig
-from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_OK
+from nvim_forge.errors import EXIT_ENVIRONMENT, EXIT_OK, PathSafetyError
+from nvim_forge.paths import safe_join
 from nvim_forge.result import DiagnosticLevel, Result
+from nvim_forge.scaffolding.mcp import verify_skill_plan
 
 OPTIONAL_TOOLS: tuple[tuple[str, str, str], ...] = (
     ("stylua", "NVIM_FORGE_STYLUA", "Formatter used by `nvim-forge fmt` and `lx fmt`."),
@@ -146,46 +153,93 @@ def _inspect_skills_dir(
     root: Path,
     relative: str,
     adapter: NvimPilotAdapter,
-    nvim_pilot_skills_supported: bool,
+    preview_available: bool,
+    listed_names: tuple[str, ...],
 ) -> dict[str, Any]:
     directory = root / relative
-    if not directory.is_dir():
-        return {"path": relative, "status": "missing", "complete": False, "method": "none"}
-    static = NvimPilotAdapter.static_check_skills_dir(directory)
-    if nvim_pilot_skills_supported:
-        plan = adapter.inspect_skills_dir(directory)
-        if plan.conflicts:
-            status = "conflict"
-        elif plan.creates or not static["complete"]:
-            status = "incomplete"
-        elif plan.complete:
-            status = "complete"
-        else:
-            status = "error"
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         return {
             "path": relative,
-            "status": status,
-            "complete": status == "complete",
+            "status": "error",
+            "complete": False,
+            "method": "filesystem",
+            "detail": "skills path is a symbolic link or not a directory",
+            "visible_skills": [],
+            "core_skills_missing": list(CORE_SKILLS),
+            "limitations": "a symbolic link or non-directory cannot be verified or cleaned",
+        }
+    if not directory.is_dir():
+        return {
+            "path": relative,
+            "status": "missing",
+            "complete": False,
+            "method": "none",
+            "visible_skills": [],
+            "core_skills_missing": list(CORE_SKILLS),
+        }
+    static = NvimPilotAdapter.static_check_skills_dir(directory)
+    if not preview_available:
+        return {
+            "path": relative,
+            "status": "unverified",
+            "complete": False,
+            "method": "static",
+            "visible_skills": static["visible_skills"],
+            "core_skills_missing": static["core_skills_missing"],
+            "limitations": static["limitations"],
+        }
+    try:
+        safe_directory = safe_join(root, relative)
+    except PathSafetyError as exc:
+        return {
+            "path": relative,
+            "status": "error",
+            "complete": False,
+            "method": "filesystem",
+            "detail": str(exc),
+            "visible_skills": static["visible_skills"],
+            "core_skills_missing": static["core_skills_missing"],
+            "limitations": static["limitations"],
+        }
+    plan = adapter.inspect_skills_dir(safe_directory)
+    if not plan.valid:
+        return {
+            "path": relative,
+            "status": "error",
+            "complete": False,
             "method": "nvim-pilot-dry-run",
+            "detail": plan.parse_error
+            or plan.stderr.strip()
+            or "install preview could not be confirmed",
             "missing_files": list(plan.creates),
             "conflicts": list(plan.conflicts),
-            "missing_resources": static["missing_resources"],
+            "managed_files": 0,
         }
+    problems = [] if plan.conflicts else verify_skill_plan(safe_directory, plan, listed_names)
+    if plan.conflicts:
+        status = "conflict"
+    elif not plan.complete or problems:
+        status = "incomplete"
+    else:
+        status = "complete"
     return {
         "path": relative,
-        "status": "complete" if static["complete"] else "incomplete",
-        "complete": static["complete"],
-        "method": "static",
-        "missing_skills": static["missing_skills"],
-        "missing_skill_md": static["missing_skill_md"],
-        "missing_resources": static["missing_resources"],
+        "status": status,
+        "complete": status == "complete",
+        "method": "nvim-pilot-dry-run",
+        "missing_files": list(plan.creates),
+        "replaces": list(plan.replaces),
+        "conflicts": list(plan.conflicts),
+        "managed_files": len(plan.managed_files),
+        "problems": problems,
     }
 
 
 def _project_section(
     root: Path,
     adapter: NvimPilotAdapter,
-    nvim_pilot_skills_supported: bool,
+    preview_available: bool,
+    listed_names: tuple[str, ...],
 ) -> dict[str, Any]:
     detected = (
         (root / "lux.toml").is_file()
@@ -207,9 +261,11 @@ def _project_section(
         return section
     section["client_configs"] = _project_client_configs(root)
     section["skills"] = {
-        "agents": _inspect_skills_dir(root, ".agents/skills", adapter, nvim_pilot_skills_supported),
+        "agents": _inspect_skills_dir(
+            root, ".agents/skills", adapter, preview_available, listed_names
+        ),
         "claude_code": _inspect_skills_dir(
-            root, ".claude/skills", adapter, nvim_pilot_skills_supported
+            root, ".claude/skills", adapter, preview_available, listed_names
         ),
     }
     return section
@@ -369,7 +425,8 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
     # --- nvim-pilot section (does not fail plain doctor when absent) ---
     mcp_adapter = NvimPilotAdapter(config.tools.nvim_pilot, env=probe_env, runner=runner)
     mcp_info: dict[str, Any]
-    skills_supported = False
+    listing: SkillListingResult | None = None
+    preview_available = False
     if not mcp_adapter.is_available():
         mcp_info = {
             "name": "nvim-pilot",
@@ -380,6 +437,9 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
             "version": None,
             "skills_subcommand": False,
             "skills": [],
+            "skills_list_ok": False,
+            "core_skills_missing": [],
+            "optional_skills_missing": [],
             "advice": (
                 "Install nvim-pilot >= 0.8.0 for automatic project client config and skills. "
                 "Plain native checks work without it; new/init require it unless --no-mcp."
@@ -388,18 +448,28 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         diag("warning", "nvim_pilot_missing", mcp_info["advice"])
     else:
         compatible, reason = mcp_adapter.compatibility()
-        supported, support_error = mcp_adapter.skills_supported()
-        skills_supported = supported
-        entries: list[dict[str, str]] = []
-        if supported:
-            _ok, listed, _err = mcp_adapter.skills_list()
-            entries = [entry.to_dict() for entry in listed]
-        status = "ok" if compatible and supported else "incompatible"
-        advice = None
+        listing = mcp_adapter.inspect_skills_list()
+        command_available = listing.command_available
+        preview_available = listing.ok
+        entries: list[dict[str, str]] = (
+            [entry.to_dict() for entry in listing.entries] if listing.ok else []
+        )
+        core_missing = list(listing.core_missing) if listing.ok else []
+        optional_missing = list(listing.optional_missing) if listing.ok else []
+        status = "ok"
+        advice: str | None = None
         if not compatible:
+            status = "incompatible"
             advice = reason or "Upgrade nvim-pilot."
-        elif not supported:
-            advice = support_error or "nvim-pilot skills subcommand is unavailable."
+        elif not command_available:
+            status = "incompatible"
+            advice = f"skills subcommand unavailable: {listing.error or 'unknown error'}"
+        elif not listing.ok:
+            status = "incompatible"
+            advice = f"skills list could not be confirmed: {listing.error or 'unknown output'}"
+        elif core_missing:
+            status = "incomplete"
+            advice = "missing core skills: " + ", ".join(core_missing)
         mcp_info = {
             "name": "nvim-pilot",
             "required": False,
@@ -408,14 +478,38 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
             "path": mcp_adapter.executable_path(),
             "version": mcp_adapter.version(),
             "compatible": compatible,
-            "skills_subcommand": supported,
+            "skills_subcommand": command_available,
             "skills": entries,
+            "skills_list_ok": listing.ok,
+            "core_skills_missing": core_missing,
+            "optional_skills_missing": optional_missing,
             "advice": advice,
         }
-        if status != "ok":
+        if not compatible or not command_available or not listing.ok:
             diag("warning", "nvim_pilot_incompatible", f"nvim-pilot issue: {advice}")
+        elif core_missing:
+            diag(
+                "warning",
+                "nvim_pilot_core_skills_missing",
+                f"nvim-pilot missing core skills: {', '.join(core_missing)}",
+            )
+        if listing.ok and optional_missing:
+            details = "; ".join(
+                f"{name} ({SKILL_PURPOSES.get(name, 'known skill')})" for name in optional_missing
+            )
+            diag(
+                "warning",
+                "nvim_pilot_optional_skills_missing",
+                "optional nvim-pilot skill entry not provided: "
+                f"{details}. Related task entries are unavailable; native commands remain usable.",
+            )
 
-    project_info = _project_section(config.cwd, mcp_adapter, skills_supported)
+    project_info = _project_section(
+        config.cwd,
+        mcp_adapter,
+        preview_available,
+        listing.names if listing is not None and listing.ok else (),
+    )
 
     required_ok = nvim_info["status"] == "ok" and lx_info["status"] == "ok"
     report: dict[str, Any] = {
@@ -453,7 +547,16 @@ def run_doctor(config: AppConfig) -> Result[dict[str, Any]]:
         f"git: {git_info['status']}",
         f"nvim-pilot: {mcp_info['status']}"
         + (f" ({mcp_info.get('version')})" if mcp_info.get("version") else "")
-        + (f" skills={'ok' if skills_supported else 'unavailable'}"),
+        + (
+            " skills="
+            + (
+                "ok"
+                if listing is not None and listing.ok
+                else (
+                    "error" if listing is not None and listing.command_available else "unavailable"
+                )
+            )
+        ),
         "optional: "
         + ", ".join(
             f"{name}={'ok' if info['status'] == 'ok' else info['status']}"

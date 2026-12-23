@@ -33,7 +33,7 @@ from library code.
 | Change/extend public library functions | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
 | Add or change definitions in `lux.toml` | `.agents/rules/dependencies.md` |
 | Write or fix tests | `.agents/rules/testing.md` |
-| Verify Neovim consumer-side UI/input or rendering behavior | `.agents/rules/interactive-testing.md` |
+| Verify Neovim consumer-side UI/input or rendering behavior | `.agents/rules/testing.md` |
 | Reproduce or debug a failure | `.agents/rules/debugging.md` |
 | Generate a rockspec / release | `.agents/rules/dependencies.md` |
 
@@ -84,6 +84,10 @@ selene .
 
 ## Debugging and MCP
 
-Native debugging: `.agents/rules/debugging.md`. If `.mcp.json` and project
-skills exist, client trust and MCP connection must still be confirmed in the
-client; this project never contains the global `nvim-forge` skill.
+Native debugging: `.agents/rules/debugging.md`; pure Lua, Neovim and mini.test
+workflows work without MCP or optional tools. If `.mcp.json` and project
+skills exist, client trust and tool availability must still be confirmed in
+the client. When authorized, use `nvim-pilot` to connect and `nvim-debug` for
+read-only diagnosis of an authorized working instance; otherwise follow the
+native rules and report automation as unverified. This project never contains
+the global `nvim-forge` skill.

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from nvim_forge.adapters import CommandRunner, minimal_env
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, NvimPilotAdapter
+from nvim_forge.adapters.nvim_pilot import CORE_SKILLS, EXPECTED_SKILLS, NvimPilotAdapter
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import (
     EXIT_ENVIRONMENT,
@@ -22,6 +22,7 @@ from nvim_forge.errors import (
     EXIT_TEST,
     EnvironmentProblemError,
     PathSafetyError,
+    ScaffoldConflictError,
     UsageError,
 )
 from nvim_forge.result import Result
@@ -38,6 +39,7 @@ from nvim_forge.workflows.release_source import (
     resolve_release_source,
     revalidate_release_source,
 )
+from nvim_forge.workflows.scaffold import _Transaction, run_init, run_new
 from nvim_forge.workflows.sync import run_sync
 from nvim_forge.workflows.test_runner import run_test
 
@@ -278,7 +280,9 @@ sys.exit(1)
     assert any("morph.nvim" in d.message for d in morph.diagnostics)
 
 
-def test_mcp_static_resources_accept_extras_and_reject_missing_reference(tmp_path: Path) -> None:
+def test_mcp_static_resources_list_visible_entries_without_claiming_complete(
+    tmp_path: Path,
+) -> None:
     skills = tmp_path / "skills"
     for name in EXPECTED_SKILLS:
         directory = skills / name
@@ -286,15 +290,17 @@ def test_mcp_static_resources_accept_extras_and_reject_missing_reference(tmp_pat
         (directory / "SKILL.md").write_text(
             "# skill\n\nSee `references/guide.md`.\n", encoding="utf-8"
         )
-        (directory / "references" / "guide.md").write_text("guide\n", encoding="utf-8")
     extra = skills / EXPECTED_SKILLS[0] / "references" / "extra.md"
     extra.write_text("extra\n", encoding="utf-8")
-    ok = NvimPilotAdapter.static_check_skills_dir(skills)
-    assert ok["complete"] is True
-    (skills / EXPECTED_SKILLS[0] / "references" / "guide.md").unlink()
-    missing = NvimPilotAdapter.static_check_skills_dir(skills)
-    assert missing["complete"] is False
-    assert any("guide.md" in item for item in missing["missing_resources"])
+    viewed = NvimPilotAdapter.static_check_skills_dir(skills)
+    assert viewed["complete"] is False
+    assert set(viewed["visible_skills"]) == set(EXPECTED_SKILLS)
+    assert viewed["core_skills_missing"] == []
+    assert "limitations" in viewed
+    # Markdown-referenced resource paths are not inferred or reported by static
+    # checks; nvim-pilot's install preview is the source of managed files.
+    assert "missing_resources" not in viewed
+    assert "cannot confirm managed files" in viewed["limitations"]
 
 
 def _git(cwd: Path, git: str, *args: str) -> str:
@@ -722,3 +728,486 @@ def test_strict_release_build_uses_snapshot_and_records_evidence(
     }
     assert (project / "lux.lock").read_bytes() == lock_before
     assert not (project / "demo-0.1.0-1.rockspec").exists()
+
+
+# --- U4: skill routing, install preview verification and rollback ---
+
+
+def _fake_scaffold_tools(
+    tmp_path: Path, state: dict[str, Any]
+) -> tuple[dict[str, Path], AppConfig]:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    state_path = bindir / "pilot-state.json"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    nvim = _write_exec(
+        bindir / "nvim",
+        """
+import json, sys
+joined = " ".join(sys.argv[1:])
+if "--version" in sys.argv:
+    print("NVIM v0.11.0")
+    sys.exit(0)
+if "vim.json.encode(info)" in joined:
+    print(json.dumps({"version": {"major": 0, "minor": 11, "patch": 0,
+        "prerelease": "", "build": ""},
+        "jit": "LuaJIT 2.1.1700000000", "lua_version": "Lua 5.1", "api_level": 13,
+        "has_uv": True, "has_0_10": True, "has_0_9": True,
+        "has_unix": True, "has_win32": False, "cpath": "./?.so"}))
+    sys.exit(0)
+if "nvim-forge.isolated/v1" in joined:
+    print("nvim-forge.isolated/v1")
+    sys.exit(0)
+if "loadfile(f)" in joined:
+    print("OK")
+    sys.exit(0)
+sys.exit(0)
+""",
+    )
+    pilot = _write_exec(
+        bindir / "nvim-pilot",
+        f"""
+import json, os, pathlib, sys
+state_path = pathlib.Path({str(state_path)!r})
+state = json.loads(state_path.read_text(encoding="utf-8"))
+marker = state.get("call_marker")
+if marker:
+    with open(marker, "a", encoding="utf-8") as handle:
+        handle.write(" ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if "--version" in args:
+    print("nvim-pilot 0.8.0 (sha:test)")
+    sys.exit(0)
+
+def available_skills():
+    skills = dict(state.get("skills", {{}}))
+    for name in state.get("omit_from_list", []):
+        skills.pop(name, None)
+    for extra in state.get("list_extra", []):
+        skills[extra["name"]] = extra.get("files", {{}})
+    return skills
+
+if args[:2] == ["skills", "list"]:
+    if "list_raw" in state:
+        sys.stdout.write(state["list_raw"])
+        sys.exit(int(state.get("list_exit", 0)))
+    if state.get("list_error"):
+        sys.stderr.write("unknown subcommand: skills\\n")
+        sys.exit(1)
+    for name in available_skills():
+        print(f"{{name}}\\t{{state.get('descriptions', {{}}).get(name, name + ' purpose')}}")
+    sys.exit(0)
+
+if args[:2] == ["skills", "install"]:
+    rest = args[2:]
+    dry_run = "--dry-run" in rest
+    if "--dir" not in rest:
+        sys.stderr.write("missing --dir\\n")
+        sys.exit(2)
+    directory = rest[rest.index("--dir") + 1]
+    if dry_run and state.get("preview_garbage"):
+        print("this is not parseable output")
+        sys.exit(0)
+    if dry_run and state.get("preview_empty"):
+        sys.exit(0)
+    skills = dict(state.get("skills", {{}}))
+    for name in state.get("omit_from_install", []):
+        skills.pop(name, None)
+    entries = []
+    if state.get("path_escape"):
+        entries.append((pathlib.Path(state["path_escape"]), "escaped\\n"))
+    else:
+        for name in sorted(skills):
+            files = skills[name]
+            for rel in sorted(files):
+                entries.append((pathlib.Path(directory) / name / rel, files[rel]))
+    lines = []
+    conflicts = []
+    for path, content in entries:
+        rel = None
+        try:
+            rel = str(path.relative_to(directory)).replace(os.sep, "/")
+        except ValueError:
+            rel = str(path)
+        if path.exists():
+            if state.get("dry_run_skip_without_comparing") and dry_run:
+                lines.append(("skip", str(path)))
+            elif path.is_file() and path.read_text(encoding="utf-8") == content:
+                lines.append(("skip", str(path)))
+            else:
+                conflicts.append((str(path), rel))
+                lines.append(("conflict", str(path)))
+        else:
+            lines.append(("create", str(path)))
+    if conflicts:
+        print(f"skills directory: {{directory}}")
+        for token, path in lines:
+            print(f"{{token:<9}} {{path}}")
+        print("summary: 0 create, 0 replace, 0 skip, %d conflict" % len(conflicts))
+        sys.stderr.write("conflicting files\\n")
+        sys.exit(1)
+    fail_suffix = state.get("install_fail_dir_suffix")
+    if not dry_run and fail_suffix and directory.endswith(fail_suffix):
+        print(f"skills directory: {{directory}}")
+        written = 0
+        for token, path in lines:
+            if token != "create":
+                continue
+            if written >= int(state.get("install_fail_after", 1)):
+                break
+            target = pathlib.Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("partial\\n", encoding="utf-8")
+            print(f"create    {{path}}")
+            written += 1
+        sys.stderr.write("simulated mid-install failure\\n")
+        sys.exit(1)
+    if not dry_run:
+        for token, path in lines:
+            if token != "create":
+                continue
+            target = pathlib.Path(path)
+            rel = target.relative_to(pathlib.Path(directory)).as_posix()
+            if rel in state.get("skip_write", []):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = state.get("files_content", {{}}).get(rel, "installed\\n")
+            if (
+                state.get("differ_dir_suffix")
+                and directory.endswith(state["differ_dir_suffix"])
+                and rel == state.get("differ_file")
+            ):
+                content = "different copy\\n"
+            target.write_text(content, encoding="utf-8")
+        concurrent = state.get("concurrent")
+        if concurrent and directory.endswith(concurrent.get("dir_suffix", "")):
+            target = pathlib.Path(directory) / concurrent["file"]
+            if target.is_file():
+                target.write_text(concurrent["content"], encoding="utf-8")
+    print(f"skills directory: {{directory}}")
+    for token, path in lines:
+        if token == "create" and not dry_run and str(path) not in [
+            str(pathlib.Path(directory) / name / rel)
+            for name in state.get("omit_from_install", [])
+            for rel in []
+        ]:
+            pass
+        print(f"{{token:<9}} {{path}}")
+    print(
+        "summary: %d create, 0 replace, %d skip, 0 conflict"
+        % (
+            sum(1 for token, _ in lines if token == "create"),
+            sum(1 for token, _ in lines if token == "skip"),
+        )
+    )
+    sys.exit(0)
+
+sys.stderr.write("unsupported arguments\\n")
+sys.exit(2)
+""",
+    )
+    lx = _write_exec(
+        bindir / "lx",
+        """
+import sys
+if "--version" in sys.argv:
+    print("lux-cli 0.55.10")
+else:
+    print("ok")
+""",
+    )
+    env = minimal_env(dict(os.environ))
+    env["PATH"] = str(bindir)
+    env["HOME"] = str(tmp_path / "home")
+    config = AppConfig(
+        cwd=tmp_path,
+        env=env,
+        tools=ToolPaths(nvim=str(nvim), lx=str(lx), git=None, nvim_pilot=str(pilot)),
+    )
+    return {"nvim": nvim, "nvim_pilot": pilot, "lx": lx}, config
+
+
+def _base_skill_state(
+    *, omit_list: tuple[str, ...] = (), omit_install: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    skills: dict[str, dict[str, str]] = {}
+    for name in EXPECTED_SKILLS:
+        skills[name] = {
+            "SKILL.md": f"# {name}\n",
+            "references/guide.md": f"guide for {name}\n",
+        }
+    return {
+        "skills": skills,
+        "omit_from_list": list(omit_list),
+        "omit_from_install": list(omit_install),
+        "files_content": {
+            f"{name}/{rel}": content
+            for name, files in skills.items()
+            for rel, content in files.items()
+        },
+    }
+
+
+def _minimal_no_mcp_project(tmp_path: Path, name: str = "demo.nvim") -> Path:
+    tool_root = tmp_path / "_no_mcp_tools"
+    tool_root.mkdir(exist_ok=True)
+    _, tool_config = _fake_scaffold_tools(tool_root, _base_skill_state())
+    config = AppConfig(cwd=tmp_path, env=tool_config.env, tools=tool_config.tools)
+    result = run_new(config, name=name, path=tmp_path, no_mcp=True)
+    assert result.ok, result.message
+    return tmp_path / name
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() or path.is_symlink()
+    }
+
+
+def test_scaffold_tolerates_unknown_skill_description_change_and_reorder(
+    tmp_path: Path,
+) -> None:
+    state = _base_skill_state()
+    state["skills"]["nvim-future"] = {"SKILL.md": "# nvim-future\n"}
+    state["files_content"]["nvim-future/SKILL.md"] = "# nvim-future\n"
+    state["descriptions"] = {name: "changed description " + name for name in state["skills"]}
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    created = run_new(config, name="unknown-skill.nvim", path=tmp_path)
+    assert created.ok, created.message
+    project = tmp_path / "unknown-skill.nvim"
+    for rel in (".agents/skills", ".claude/skills"):
+        assert (project / rel / "nvim-future" / "SKILL.md").is_file()
+        assert (project / rel / "nvim-pilot" / "references" / "guide.md").is_file()
+    assert {
+        (project / ".agents/skills" / rel).read_text(encoding="utf-8")
+        for rel in ("nvim-pilot/SKILL.md", "nvim-future/SKILL.md")
+    } == {"# nvim-pilot\n", "# nvim-future\n"}
+    before = _tree_digest(project)
+    again = run_init(config, path=project)
+    assert again.ok, again.message
+    assert _tree_digest(project) == before
+
+
+def test_scaffold_warns_missing_optional_skill_and_doctor_keeps_command_available(
+    tmp_path: Path,
+) -> None:
+    state = _base_skill_state(omit_list=("nvim-performance",), omit_install=("nvim-performance",))
+    _tools, config = _fake_scaffold_tools(tmp_path, state)
+    created = run_new(config, name="no-perf.nvim", path=tmp_path)
+    assert created.ok, created.message
+    assert any(
+        d.code == "optional_skill_missing" and "nvim-performance" in d.message
+        for d in created.diagnostics
+    )
+    existing = _minimal_no_mcp_project(tmp_path, "no-perf-old.nvim")
+    initialized = run_init(config, path=existing)
+    assert initialized.ok, initialized.message
+    assert any(
+        d.code == "optional_skill_missing" and "nvim-performance" in d.message
+        for d in initialized.diagnostics
+    )
+    doctor = run_doctor(config)
+    assert doctor.ok, doctor.message
+    assert doctor.data is not None
+    info = doctor.data["nvim_pilot"]
+    assert info["status"] == "ok"
+    assert info["skills_subcommand"] is True
+    assert info["skills_list_ok"] is True
+    assert "nvim-performance" in info["optional_skills_missing"]
+    assert any(d.code == "nvim_pilot_optional_skills_missing" for d in doctor.diagnostics)
+    assert not any(d.code == "nvim_pilot_incompatible" for d in doctor.diagnostics)
+
+
+@pytest.mark.parametrize("core_skill", CORE_SKILLS)
+def test_scaffold_blocks_missing_core_skill_before_writing_and_no_mcp_skips_pilot(
+    tmp_path: Path, core_skill: str
+) -> None:
+    state = _base_skill_state(omit_list=(core_skill,), omit_install=(core_skill,))
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    with pytest.raises(EnvironmentProblemError) as excinfo:
+        run_new(config, name=f"missing-{core_skill}.nvim", path=tmp_path)
+    assert excinfo.value.code == "nvim_pilot_core_skills_missing"
+    assert core_skill in excinfo.value.message
+    assert "--no-mcp" in (excinfo.value.hint or "")
+    assert not (tmp_path / f"missing-{core_skill}.nvim").exists()
+
+    project = tmp_path / "existing.nvim"
+    project.mkdir()
+    (project / "AGENTS.md").write_text("# custom\n", encoding="utf-8")
+    before = _tree_digest(project)
+    with pytest.raises(EnvironmentProblemError) as init_exc:
+        run_init(config, path=project)
+    assert init_exc.value.code == "nvim_pilot_core_skills_missing"
+    assert "AGENTS.md" in init_exc.value.message or core_skill in init_exc.value.message
+    assert _tree_digest(project) == before
+
+    marker = tmp_path / f"pilot-called-{core_skill}"
+    no_mcp_state = _base_skill_state()
+    no_mcp_state["call_marker"] = str(marker)
+    _, no_mcp_config = _fake_scaffold_tools(tmp_path / core_skill, no_mcp_state)
+    skipped = run_new(no_mcp_config, name="skip-pilot.nvim", path=tmp_path, no_mcp=True)
+    assert skipped.ok, skipped.message
+    assert not marker.exists()
+    init_skipped = run_init(no_mcp_config, path=tmp_path / "skip-pilot.nvim", no_mcp=True)
+    assert init_skipped.ok, init_skipped.message
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("state_update", "expected_code"),
+    [
+        ({"preview_garbage": True}, "skill_preview_failed"),
+        ({"omit_from_install": ["nvim-performance"]}, "skill_install_incomplete"),
+        ({"skip_write": ["nvim-pilot/references/guide.md"]}, "skill_install_incomplete"),
+        (
+            {
+                "dry_run_skip_without_comparing": True,
+                "differ_dir_suffix": ".claude/skills",
+                "differ_file": "nvim-pilot/SKILL.md",
+            },
+            "skill_install_incomplete",
+        ),
+    ],
+)
+def test_scaffold_rejects_unconfirmable_or_incomplete_skill_install(
+    tmp_path: Path, state_update: dict[str, Any], expected_code: str
+) -> None:
+    state = _base_skill_state()
+    state.update(state_update)
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    with pytest.raises(EnvironmentProblemError) as excinfo:
+        run_new(config, name="bad-skills.nvim", path=tmp_path)
+    assert excinfo.value.code == expected_code
+    assert not (tmp_path / "bad-skills.nvim").exists()
+
+    project_tmp = tmp_path / "init-case"
+    project_tmp.mkdir()
+    # Build a no-MCP project with healthy tools, then run failing init with bad state.
+    healthy_state = _base_skill_state()
+    healthy_tools, healthy_config = _fake_scaffold_tools(project_tmp, healthy_state)
+    _ = healthy_tools
+    created = run_new(healthy_config, name="existing.nvim", path=project_tmp, no_mcp=True)
+    assert created.ok, created.message
+    project = project_tmp / "existing.nvim"
+    before = _tree_digest(project)
+    with pytest.raises(EnvironmentProblemError) as init_exc:
+        run_init(config, path=project)
+    assert init_exc.value.code in {expected_code, "skill_inspect_failed"}
+    assert _tree_digest(project) == before
+
+
+def test_scaffold_conflict_preserves_old_file_while_new_project_uses_new_content(
+    tmp_path: Path,
+) -> None:
+    state = _base_skill_state()
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    project = _minimal_no_mcp_project(tmp_path, "conflict.nvim")
+    old_file = project / ".agents/skills/nvim-pilot/SKILL.md"
+    old_file.parent.mkdir(parents=True)
+    old_file.write_text("# old upstream\n", encoding="utf-8")
+    before = _tree_digest(project)
+    with pytest.raises(ScaffoldConflictError) as excinfo:
+        run_init(config, path=project)
+    assert excinfo.value.code == "scaffold_conflict"
+    conflicts = excinfo.value.details["conflicts"]
+    assert any(
+        item["kind"] == "skill_conflict" and item["path"].endswith("nvim-pilot/SKILL.md")
+        for item in conflicts
+    )
+    assert old_file.read_text(encoding="utf-8") == "# old upstream\n"
+    assert _tree_digest(project) == before
+
+    fresh = run_new(config, name="fresh.nvim", path=tmp_path)
+    assert fresh.ok, fresh.message
+    assert (tmp_path / "fresh.nvim/.agents/skills/nvim-pilot/SKILL.md").read_text(
+        encoding="utf-8"
+    ) == "# nvim-pilot\n"
+
+
+def test_init_rolls_back_second_skill_dir_failure_and_keeps_existing_and_third_party(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _minimal_no_mcp_project(tmp_path, "rollback.nvim")
+    state = _base_skill_state()
+    state["install_fail_dir_suffix"] = ".claude/skills"
+    state["install_fail_after"] = 2
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    skills_root = project / ".agents/skills"
+    original_finish = _Transaction.finish_skill_dir
+
+    def finish_with_concurrent_edit(self: _Transaction, directory: Path) -> None:
+        original_finish(self, directory)
+        if directory == skills_root:
+            target = directory / "nvim-debug/SKILL.md"
+            target.write_text("concurrent edit\n", encoding="utf-8")
+
+    monkeypatch.setattr(_Transaction, "finish_skill_dir", finish_with_concurrent_edit)
+    (skills_root / "nvim-pilot").mkdir(parents=True)
+    existing = skills_root / "nvim-pilot/SKILL.md"
+    existing.write_text("# nvim-pilot\n", encoding="utf-8")
+    third_party = skills_root / "third-party/SKILL.md"
+    third_party.parent.mkdir(parents=True)
+    third_party.write_text("# third party\n", encoding="utf-8")
+    empty_keep = skills_root / "keep-empty"
+    empty_keep.mkdir()
+    before_non_skill = {
+        rel: digest
+        for rel, digest in _tree_digest(project).items()
+        if not rel.startswith(".agents/skills/")
+    }
+    with pytest.raises(EnvironmentProblemError) as excinfo:
+        run_init(config, path=project)
+    assert excinfo.value.code == "skill_install_failed"
+    assert existing.read_text(encoding="utf-8") == "# nvim-pilot\n"
+    assert third_party.read_text(encoding="utf-8") == "# third party\n"
+    assert empty_keep.is_dir()
+    # Concurrent user edit to a newly installed file is kept, never deleted.
+    concurrent = skills_root / "nvim-debug/SKILL.md"
+    assert concurrent.read_text(encoding="utf-8") == "concurrent edit\n"
+    # Other newly created managed files and directories are rolled back.
+    assert not (skills_root / "nvim-plugin-dev").exists()
+    assert not (skills_root / "nvim-context").exists()
+    assert not (project / ".claude").exists()
+    after_non_skill = {
+        rel: digest
+        for rel, digest in _tree_digest(project).items()
+        if not rel.startswith(".agents/skills/")
+    }
+    assert after_non_skill == before_non_skill
+
+
+def test_scaffold_rejects_out_of_bounds_and_symlink_skill_paths(tmp_path: Path) -> None:
+    outside = tmp_path / "outside-target"
+    outside.mkdir()
+    project = _minimal_no_mcp_project(tmp_path, "symlink.nvim")
+    state = _base_skill_state()
+    state["path_escape"] = str(outside / "escaped.md")
+    _, config = _fake_scaffold_tools(tmp_path, state)
+    with pytest.raises(EnvironmentProblemError) as excinfo:
+        run_new(config, name="escape.nvim", path=tmp_path)
+    assert excinfo.value.code == "skill_preview_failed"
+    assert not (outside / "escaped.md").exists()
+    assert not (tmp_path / "escape.nvim").exists()
+    link = project / ".agents/skills/nvim-pilot"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside, target_is_directory=True)
+    before = _tree_digest_excluding_symlink(project)
+    with pytest.raises((EnvironmentProblemError, ScaffoldConflictError)):
+        run_init(config, path=project)
+    assert link.is_symlink()
+    assert list(outside.iterdir()) == []
+    assert _tree_digest_excluding_symlink(project) == before
+
+
+def _tree_digest_excluding_symlink(root: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            result[path.relative_to(root).as_posix()] = "symlink:" + os.readlink(path)
+        elif path.is_file():
+            result[path.relative_to(root).as_posix()] = hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+    return result

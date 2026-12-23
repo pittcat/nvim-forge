@@ -71,17 +71,20 @@ def test_template_feature_support_is_queryable() -> None:
 
 
 @pytest.mark.parametrize("template_id", TEMPLATE_IDS)
-def test_template_exposes_interactive_rule_and_expected_scenarios(template_id: str) -> None:
+def test_template_exposes_local_rules_and_expected_scenarios(template_id: str) -> None:
     manifest = load_template(template_id)
-    assert ".agents/rules/interactive-testing.md" in manifest.rules
+    assert ".agents/rules/interactive-testing.md" not in manifest.rules
     public = manifest.to_public_dict()
-    assert ".agents/rules/interactive-testing.md" in public["rules"]
+    assert ".agents/rules/interactive-testing.md" not in public["rules"]
+    assert ".agents/rules/testing.md" in manifest.rules
+    assert ".agents/rules/debugging.md" in manifest.rules
     assert "agent-tty" not in manifest.requirements.get("runtime_lua_dependencies", [])
     assert "agent-tty" not in manifest.requirements.get("test_lua_dependencies", [])
     names = normalize_names(f"scenario-{template_id}.nvim")
     rendered = render_project(manifest, names)
     files = {item.path: item.content for item in rendered.files}
     assert "agent-tty" not in files["lux.toml"]
+    assert ".agents/rules/interactive-testing.md" not in files
 
     scenario_paths = sorted(path for path in files if path.startswith("tests/scenarios/"))
     if template_id == "tui":
@@ -104,6 +107,7 @@ def test_template_exposes_interactive_rule_and_expected_scenarios(template_id: s
         assert not path.startswith(("tests/unit/", "tests/integration/", "tests/ui/"))
         assert path not in files["scripts/test.lua"]
     assert "tests/scenarios" not in files["scripts/test.lua"]
+    assert "interactive-testing.md" not in files["AGENTS.md"]
 
 
 @pytest.mark.parametrize("template_id", TEMPLATE_IDS)

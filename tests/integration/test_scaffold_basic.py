@@ -20,7 +20,7 @@ from nvim_forge.adapters import (
     NvimPilotAdapter,
     minimal_env,
 )
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
+from nvim_forge.adapters.nvim_pilot import CORE_SKILLS
 from nvim_forge.config import AppConfig, ToolPaths
 from nvim_forge.errors import (
     EnvironmentProblemError,
@@ -184,9 +184,14 @@ def test_new_default_generates_verified_basic_project(
     claude_hashes = expected_skill_hashes(target / ".claude/skills")
     assert agents_hashes
     assert agents_hashes == claude_hashes
-    for name in EXPECTED_SKILLS:
+    for name in CORE_SKILLS:
         assert f"{name}/SKILL.md" in agents_hashes
-    assert "nvim-plugin-dev/references/mini-test.md" in agents_hashes
+    assert any(path.endswith("/SKILL.md") for path in agents_hashes)
+    # Forge-owned rendered rules never mention optional terminal tools even
+    # though upstream skill texts may.
+    for rule in manifest.rules:
+        owned = (target / rule).read_text(encoding="utf-8").lower()
+        assert "agent-tty" not in owned and "agent_tty" not in owned, rule
 
     # Real smoke test from an outside cwd with isolated HOME (no user config).
     smoke = _run_smoke(tool_paths["nvim"], target, tmp_path, tmp_path / "smoke-sandbox")
@@ -378,13 +383,13 @@ def test_missing_nvim_pilot_precheck_blocks_default_new(
         ("rpc", None),
     ],
 )
-def test_generated_interactive_guidance_needs_no_agent_tty(
+def test_generated_guidance_needs_no_optional_tools(
     tmp_path: Path,
     tool_paths: dict[str, str],
     template_id: str,
     scenario: str | None,
 ) -> None:
-    empty_bin = tmp_path / f"no-agent-tty-{template_id}"
+    empty_bin = tmp_path / f"no-optional-tools-{template_id}"
     empty_bin.mkdir()
     config = _config(tmp_path, tool_paths, path_env=str(empty_bin), with_mcp=False)
     name = f"guide-{template_id}.nvim"
@@ -393,12 +398,18 @@ def test_generated_interactive_guidance_needs_no_agent_tty(
     project = tmp_path / name
     names = normalize_names(name)
     agents = (project / "AGENTS.md").read_text(encoding="utf-8")
-    assert ".agents/rules/interactive-testing.md" in agents
-    rule = (project / ".agents" / "rules" / "interactive-testing.md").read_text(encoding="utf-8")
-    assert "agent-tty skills get agent-tty" in rule
-    assert "agent-tty doctor --json" in rule
-    assert "unverified" in rule
-    assert "separate" in rule
+    testing = (project / ".agents" / "rules" / "testing.md").read_text(encoding="utf-8")
+    debugging = (project / ".agents" / "rules" / "debugging.md").read_text(encoding="utf-8")
+    assert ".agents/rules/testing.md" in agents
+    assert ".agents/rules/debugging.md" in agents
+    assert ".agents/rules/interactive-testing.md" not in agents
+    assert not (project / ".agents" / "rules" / "interactive-testing.md").exists()
+    for text in (agents, testing, debugging):
+        assert "agent-tty" not in text.lower()
+        assert "interactive-testing.md" not in text
+    assert "unverified" in debugging
+    assert "scripts/test.lua" in agents
+    assert "scripts/dev.lua" in agents
     assert "agent-tty" not in (project / "lux.toml").read_text(encoding="utf-8")
     assert not (project / ".mcp.json").exists()
     if scenario is None:
@@ -411,6 +422,9 @@ def test_generated_interactive_guidance_needs_no_agent_tty(
         assert names.command_name in scenario_text
         assert names.namespace in scenario_text
         assert scenario in agents
+        assert "agent-tty" not in scenario_text.lower()
+        assert "scripts/dev.lua" in scenario_text
+        assert "unverified" in scenario_text
     if template_id != "tui":
         smoke = _run_smoke(
             tool_paths["nvim"], project, tmp_path, tmp_path / f"guide-smoke-{template_id}"
@@ -547,16 +561,17 @@ def test_init_conflicts_stop_without_writing(tmp_path: Path, tool_paths: dict[st
     )
     assert created_scenario.ok, created_scenario.message
     scenario_file = scenario_project / "tests" / "scenarios" / "panel.md"
-    rule_file = scenario_project / ".agents" / "rules" / "interactive-testing.md"
+    legacy_rule_file = scenario_project / ".agents" / "rules" / "interactive-testing.md"
     scenario_file.write_text("# custom scenario\n", encoding="utf-8")
-    rule_file.write_text("# custom interactive rule\n", encoding="utf-8")
+    legacy_rule_file.write_text("# legacy interactive rule\n", encoding="utf-8")
     preserved_scenario = run_init(config, path=scenario_project)
     assert preserved_scenario.ok, preserved_scenario.message
     assert preserved_scenario.data is not None
     diff_paths = {item["path"] for item in preserved_scenario.data["migration_differences"]}
-    assert {"tests/scenarios/panel.md", ".agents/rules/interactive-testing.md"} <= diff_paths
+    assert "tests/scenarios/panel.md" in diff_paths
+    assert ".agents/rules/interactive-testing.md" not in diff_paths
     assert scenario_file.read_text(encoding="utf-8") == "# custom scenario\n"
-    assert rule_file.read_text(encoding="utf-8") == "# custom interactive rule\n"
+    assert legacy_rule_file.read_text(encoding="utf-8") == "# legacy interactive rule\n"
     after_scenario = _snapshot(scenario_project)
     again_scenario = run_init(config, path=scenario_project)
     assert again_scenario.ok, again_scenario.message

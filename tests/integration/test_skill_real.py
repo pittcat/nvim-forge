@@ -129,15 +129,24 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
 
     installed_skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     installed_mcp = (skill_dir / "references" / "mcp-integration.md").read_text(encoding="utf-8")
-    assert "--no-mcp" in installed_skill_md
-    assert "startup_timeout_ms" in installed_skill_md and "ttl_ms" in installed_skill_md
-    assert "confirmation_required" in installed_skill_md
-    assert "runner_invalid" in installed_skill_md
-    assert "cleanup.process_reaped" in installed_skill_md
-    assert "Project-locked suite" in installed_mcp
-    assert "v0.18.0" in installed_mcp
-    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in installed_mcp
-    assert "unknown experiment" in installed_mcp
+    compact_skill_md = " ".join(installed_skill_md.split())
+    compact_mcp = " ".join(installed_mcp.split())
+    assert "--no-mcp" in compact_skill_md
+    assert "nvim-plugin-dev" in compact_skill_md
+    assert "nvim-debug" in compact_skill_md
+    assert "nvim-pilot" in compact_skill_md
+    assert "authorization" in compact_skill_md or "authorized" in compact_skill_md
+    assert "unverified" in compact_skill_md
+    assert "never auto-install" in compact_skill_md
+    assert "agent-tty" not in compact_skill_md.lower()
+    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" not in compact_mcp
+    assert "startup_timeout_ms" not in compact_mcp
+    assert "cleanup.process_reaped" not in compact_mcp
+    assert "nvim-performance" in compact_mcp
+    assert "core" in compact_mcp and "optional" in compact_mcp
+    assert "install --dry-run" in compact_mcp
+    assert "does not prove they are installed" in compact_mcp
+    assert "authorization" in compact_mcp
     installed_release = (skill_dir / "references" / "release.md").read_text(encoding="utf-8")
     installed_templates_ref = (skill_dir / "references" / "templates.md").read_text(
         encoding="utf-8"
@@ -150,23 +159,27 @@ def test_real_skill_cli_list_show_install_dry_run_conflict_uninstall(
     compact_testing = " ".join(installed_testing.split())
     assert "cquit 1" in compact_testing
     assert "own process group" in compact_testing
-    assert ".agents/rules/interactive-testing.md" in compact_testing
+    assert ".agents/rules/testing.md" in compact_testing
     assert "tests/scenarios/panel.md" in compact_testing
     assert "tests/scenarios/stream.md" in compact_testing
-    assert "agent-tty skills get agent-tty" in compact_testing
-    assert "agent-tty doctor --json" in compact_testing
-    assert "result.ok" in compact_testing
-    assert "Chromium" in compact_testing
-    assert "AGENT_TTY_HOME" in compact_testing
+    assert "nvim-plugin-dev" in compact_testing
     assert "unverified" in compact_testing
-    assert "never added to `lux.toml`" in compact_testing
+    assert "never require an optional terminal automation tool" in compact_testing
+    for forbidden in ("agent-tty", "AGENT_TTY_HOME", "result.ok", "Chromium"):
+        assert forbidden not in compact_testing, forbidden
     installed_layout = (skill_dir / "references" / "project-layout.md").read_text(encoding="utf-8")
-    assert "interactive-testing.md" in installed_layout
     assert "tests/scenarios/*.md" in installed_layout
-    assert ".agents/rules/interactive-testing.md" in installed_skill_md
+    assert ".agents/rules/testing.md" in installed_layout
+    assert "interactive-testing.md" in installed_layout
+    assert "historical" in installed_layout
+    assert "agent-tty" not in installed_layout.lower()
+    # Scenario and rule paths named by the guidance resolve in a generated project.
+    assert "tests/scenarios/panel.md" in installed_testing
+    assert "tests/scenarios/stream.md" in installed_testing
+    assert ".agents/rules/testing.md" in installed_skill_md
     assert "tests/scenarios/panel.md" in installed_skill_md
-    assert "agent-tty skills get agent-tty" in installed_skill_md
-    assert "never auto-install" in installed_skill_md
+    assert "tests/scenarios/stream.md" in installed_skill_md
+    assert "agent-tty" not in installed_skill_md.lower()
 
     unchanged = _run_cli(["skill", "install", "--target-dir", str(target), "--json"], cwd=tmp_path)
     assert unchanged.returncode == 0, unchanged.stderr
@@ -239,10 +252,21 @@ def test_real_skill_guided_demo_templates_new_doctor_test_and_init_preview(
     assert (project / ".mcp.json").is_file()
     assert (project / ".agents" / "skills").is_dir()
     assert not list(project.rglob(f"{SKILL_NAME}/SKILL.md"))
-    assert (project / ".agents" / "rules" / "interactive-testing.md").is_file()
-    assert ".agents/rules/interactive-testing.md" in (project / "AGENTS.md").read_text(
-        encoding="utf-8"
+    project_agents = (project / "AGENTS.md").read_text(encoding="utf-8")
+    assert ".agents/rules/testing.md" in project_agents
+    assert ".agents/rules/debugging.md" in project_agents
+    assert ".agents/rules/interactive-testing.md" not in project_agents
+    assert not (project / ".agents" / "rules" / "interactive-testing.md").exists()
+    for path in (project / ".agents" / "rules").glob("*.md"):
+        owned = path.read_text(encoding="utf-8").lower()
+        assert "agent-tty" not in owned and "agent_tty" not in owned, path
+    # Upstream skills may mention optional tooling in their own text; Forge does
+    # not scan or rewrite that content and still reports the install complete.
+    upstream_texts = " ".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in (project / ".agents" / "skills").rglob("*.md")
     )
+    assert upstream_texts
     for template_id, scenario_name in (("tui", "panel.md"), ("agent", "stream.md")):
         guide_name = f"guide-{template_id}.nvim"
         guided = _run_cli(
@@ -262,6 +286,7 @@ def test_real_skill_guided_demo_templates_new_doctor_test_and_init_preview(
             encoding="utf-8"
         )
         assert "agent-tty" not in (guided_project / "lux.toml").read_text(encoding="utf-8")
+        assert "agent-tty" not in scenario_text.lower()
         assert not (guided_project / ".mcp.json").exists()
 
     doctor = _run_cli(["doctor", "--json"], cwd=project, env_extra=env)

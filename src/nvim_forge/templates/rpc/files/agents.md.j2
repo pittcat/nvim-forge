@@ -36,7 +36,7 @@ It is not an MCP implementation and must not open network ports.
 | Change framing/protocol behavior | `.agents/rules/architecture.md`, `.agents/rules/lua-style.md` |
 | Change transport/process/uv handling | `.agents/rules/neovim-api.md`, `.agents/rules/architecture.md` |
 | Add/change tests or mock server methods | `.agents/rules/testing.md` |
-| Change user-visible command, status message, window or screen output | `.agents/rules/interactive-testing.md` |
+| Change user-visible command, status message, window or screen output | `.agents/rules/testing.md` |
 | Dependencies or release/rockspec | `.agents/rules/dependencies.md` |
 | Reproduce a failure | `.agents/rules/debugging.md` |
 
@@ -90,6 +90,11 @@ selene .
 
 ## Debugging and MCP
 
-Native debugging: `.agents/rules/debugging.md`. MCP project configs/skills (if
-present) require client trust/confirmation; this project never contains the
-global `nvim-forge` skill.
+Native debugging: `.agents/rules/debugging.md`; native tests and
+`scripts/dev.lua` work without MCP or optional tools. If project MCP configs
+and upstream skills are installed, client trust and tool verification are still
+required inside the client. When authorized, use `nvim-pilot` to connect,
+`nvim-plugin-dev` to reproduce a plugin fix in an isolated instance and
+`nvim-debug` for read-only working-instance diagnosis; otherwise follow the
+native rules and report automation as unverified. This project never contains
+the global `nvim-forge` skill.

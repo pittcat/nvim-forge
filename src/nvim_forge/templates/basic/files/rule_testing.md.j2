@@ -61,5 +61,6 @@ nvim --headless -u tests/minimal_init.lua -l scripts/test.lua --suite all \
 - Every failure must propagate to the process exit code; never skip required
   assertions or treat partial results as success.
 - For command output, notifications, key handling, floating windows or screen
-  layout changes, follow `.agents/rules/interactive-testing.md`; native
-  mini.test assertions remain mandatory.
+  layout changes, reproduce in a fresh isolated development instance with real
+  keys and re-observe the current screen; native mini.test assertions remain
+  mandatory.

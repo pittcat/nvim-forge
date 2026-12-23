@@ -97,17 +97,59 @@ skills, connected the MCP server, or can call tools. Client authorization and
 tool availability are verified separately; static checks report `trust` as an
 explicit unverified item.
 
+## Skill routing and installation checks (2026-12-23)
+
+Forge splits skill responsibilities that `EXPECTED_SKILLS` previously mixed:
+
+- **Task routing catalog.** Known names and purposes live in
+  `src/nvim_forge/adapters/nvim_pilot.py` (`KNOWN_SKILLS`, `CORE_SKILLS`,
+  `OPTIONAL_SKILLS`) and in the bundled skill's
+  `references/mcp-integration.md`. Core entries for the default workflow are
+  `nvim-pilot` (connect), `nvim-plugin-dev` (isolated plugin reproduction) and
+  `nvim-debug` (read-only diagnosis). The remaining seven known entries are
+  optional recommendations. Upstream may add new skills (installed normally
+  without a Forge route change), remove optional entries (warning only) or
+  change descriptions/reorder reference files without blocking generation.
+- **Prechecks use `skills list` once.** The same listing result decides
+  command availability, core entries and optional entries. Missing core
+  entries block default `new`/`init` before writes and report the exact names
+  plus the `--no-mcp` entry. Missing optional entries add a warning naming the
+  unavailable task entry and continue. `--no-mcp` does not invoke nvim-pilot.
+  `skills list` only proves which entries are installable, not that they are
+  installed.
+- **Installation checks use `skills install --dry-run`.** The preview's
+  managed file paths are authoritative. Forge validates each path stays inside
+  the target directory, rejects traversal and symbolic-link escapes, requires a
+  usable preview (an empty or unparseable preview is an error, never an empty
+  complete plan), performs the install, then re-runs the preview and verifies
+  the managed files exist and match across `.agents/skills` and
+  `.claude/skills`. Every listed skill entry must appear in the installed
+  managed files. Forge no longer infers resource paths from `SKILL.md` text or
+  pins a total file count.
+- **Failure and conflict semantics stay strict.** Install failure, incomplete
+  preview after install, listed-but-not-installed entries, missing managed
+  files or differing copies never report success. Offline static inspection
+  only lists visible skill entries and states its limitations. Same-name
+  conflicts on an existing project stop `init` before writing and preserve the
+  original file; a new project installs the current upstream content normally.
+- **Transaction scope.** `init` rollback only records files from the validated
+  managed preview that were newly created by this run. Existing files,
+  concurrent edits, unrelated third-party skill directories and pre-existing
+  directories are preserved.
+
 ## doctor reporting split
 
 `nvim-forge doctor` reports these sections separately:
 1. `native_tools` (`nvim`, `lx`, conditional `git`)
 2. `optional_tools` (`stylua`, `selene`, `lua-language-server`, `emmylua_ls`)
 3. `nvim_pilot` (`available`, `version`, `compatible`, `skills_subcommand`,
-   discovered skill entries)
+   discovered skill entries, missing core/optional skill names)
 4. `project` (`client_configs` for Claude Code/Codex, `skills` completeness for
    `.agents/skills` and `.claude/skills`, and the trust caveat)
 
-Plain native diagnostics succeed without nvim-pilot (warning only). Default
+Plain native diagnostics succeed without nvim-pilot (warning only). Optional
+tool or optional-skill gaps keep warning severity; a missing optional skill
+does not mark the whole `skills` subcommand unavailable. Default
 `new`/`init` precheck nvim-pilot and support explicit `--no-mcp`.
 
 ## nvim-pilot 0.8 behavior relevant to generated projects

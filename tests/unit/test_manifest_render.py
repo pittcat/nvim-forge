@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from nvim_forge.adapters.nvim_pilot import CORE_SKILLS, KNOWN_SKILLS, OPTIONAL_SKILLS
 from nvim_forge.errors import TemplateError, UsageError
 from nvim_forge.scaffolding import manifest as manifest_mod
 from nvim_forge.scaffolding import render as render_mod
@@ -51,7 +52,6 @@ def test_list_templates_has_basic_manifest_contract() -> None:
         ".agents/rules/dependencies.md",
         ".agents/rules/testing.md",
         ".agents/rules/debugging.md",
-        ".agents/rules/interactive-testing.md",
     }
     assert rules <= outputs
     assert set(public["rules"]) == rules
@@ -153,38 +153,50 @@ def test_render_rejects_duplicate_outputs(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("template_id", ["basic", "library", "tui", "rpc", "agent"])
-def test_debugging_rules_cover_mcp_trust_fallback_and_cleanup(template_id: str) -> None:
+def test_debugging_rules_delegate_upstream_details_and_keep_project_constraints(
+    template_id: str,
+) -> None:
     manifest = load_template(template_id)
     rendered = render_project(manifest, normalize_names("debug-safety.nvim"))
     rules = {item.path: item.content for item in rendered.files}[".agents/rules/debugging.md"]
     compact = " ".join(rules.split())
 
-    assert "## 3. MCP sandbox debugging" in rules
-    assert "--no-mcp" in compact
-    assert "native commands above are complete on their own" in compact
-    assert "startup_timeout_ms" in compact and "ttl_ms" in compact
-    assert "Do not omit a value (for example `ttl_ms`)" in compact
-    assert "`create` may differ only in `action`" in compact
-    assert "confirmation_required" in compact
-    assert "Never retry blindly" in compact
-    assert "never present a run against that older source" in compact
-    assert "project-locked suite" in compact
-    assert "mini.nvim` v0.18.0" in compact
-    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in compact
-    assert "runner_invalid" in compact
-    assert "scripts/test.lua" in compact and "nvim-forge test" in compact
-    assert "still means MCP suite verification is not verified" in compact
-    assert "failing project test must remain a failure" in compact
-    assert "cleanup.process_reaped" in compact and "cleanup.directory_removed" in compact
-    assert "`list` is empty" in compact
-    assert "unknown experiment" in compact
-    assert "private_root" in compact
-    assert "same name or id" in compact
-    assert "verify process identity" in compact
+    for needle in (
+        "--no-mcp",
+        "native workflow",
+        "not performed",
+        "unverified",
+        "nvim-pilot",
+        "nvim-plugin-dev",
+        "nvim-debug",
+        "nvim-performance",
+        "project-locked",
+        "mini.nvim` v0.18.0",
+        ".lux/5.1",
+        "lua/",
+        "keep its bytes unchanged",
+        "cquit 1",
+    ):
+        assert needle in compact, (template_id, needle)
+    for forbidden in (
+        "agent-tty",
+        "AGENT_TTY",
+        "startup_timeout_ms",
+        "ttl_ms",
+        "trust_digest",
+        "confirmation_required",
+        "runner_invalid",
+        "cleanup.process_reaped",
+        "cleanup.directory_removed",
+        "unknown experiment",
+        "40384662369322a4f7dfa9323f91e8b0b17b33f0",
+        "blake3",
+    ):
+        assert forbidden not in compact, (template_id, forbidden)
     assert "{{" not in rules and "{%" not in rules
 
 
-def test_bundled_skill_docs_cover_mcp_fallback_and_trust() -> None:
+def test_bundled_skill_docs_cover_mcp_fallback_and_routing() -> None:
     skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
     skill_md = (skill_root / "SKILL.md").read_text(encoding="utf-8")
     mcp = (skill_root / "references" / "mcp-integration.md").read_text(encoding="utf-8")
@@ -192,17 +204,24 @@ def test_bundled_skill_docs_cover_mcp_fallback_and_trust() -> None:
     compact_mcp = " ".join(mcp.split())
 
     assert "--no-mcp" in compact_skill
-    assert "startup_timeout_ms" in compact_skill and "ttl_ms" in compact_skill
-    assert "confirmation_required" in compact_skill
-    assert "runner_invalid" in compact_skill
-    assert "cleanup.process_reaped" in compact_skill
-    assert "Project-locked suite" in compact_mcp
-    assert "v0.18.0" in compact_mcp
-    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" in compact_mcp
-    assert "runner_invalid" in compact_mcp
-    assert "still leaves MCP suite verification unverified" in compact_mcp
-    assert "unknown experiment" in compact_mcp
-    assert "same id/name" in compact_mcp
+    assert "nvim-plugin-dev" in compact_skill
+    assert "nvim-debug" in compact_skill
+    assert "nvim-pilot" in compact_skill
+    assert "authorization" in compact_skill
+    assert "unverified" in compact_skill
+    assert "agent-tty" not in compact_skill.lower()
+    assert "40384662369322a4f7dfa9323f91e8b0b17b33f0" not in compact_mcp
+    assert "startup_timeout_ms" not in compact_mcp
+    assert "cleanup.process_reaped" not in compact_mcp
+    assert "authorization" in compact_mcp
+    assert "native" in compact_mcp
+    assert "install --dry-run" in compact_mcp or "install`" in compact_mcp
+    assert "skills" in compact_mcp and "list" in compact_mcp
+
+    rows = re.findall(r"^\|\s*`([^`]+)`\s*\|\s*(core|optional)\s*\|", mcp, re.M)
+    assert {name for name, role in rows if role == "core"} == set(CORE_SKILLS)
+    assert {name for name, role in rows} == set(KNOWN_SKILLS)
+    assert {name for name, role in rows if role == "optional"} == set(OPTIONAL_SKILLS)
 
 
 def test_bundled_skill_release_docs_cover_delivery_conventions() -> None:
@@ -232,13 +251,12 @@ def test_bundled_skill_release_docs_cover_delivery_conventions() -> None:
 
 
 @pytest.mark.parametrize("template_id", ["basic", "library", "tui", "rpc", "agent"])
-def test_debugging_rules_cover_safe_headless_validation_entry(template_id: str) -> None:
+def test_debugging_rules_keep_safe_headless_validation_entry(template_id: str) -> None:
     manifest = load_template(template_id)
     rendered = render_project(manifest, normalize_names("debug-safety.nvim"))
     rules = {item.path: item.content for item in rendered.files}[".agents/rules/debugging.md"]
     compact = " ".join(rules.split())
 
-    assert "## 4. Safe headless validation scripts" in rules
     assert "cquit 1" in compact and "qa!" in compact
     assert "own process group" in compact
     assert "force-kill it after a bounded grace period" in compact
@@ -265,63 +283,32 @@ SCENARIO_PATHS = {
 
 
 @pytest.mark.parametrize("template_id", TEMPLATE_IDS)
-def test_interactive_rule_entries_and_scenarios_are_wired(template_id: str) -> None:
+def test_template_rules_and_scenarios_have_no_dangling_references(template_id: str) -> None:
     manifest = load_template(template_id)
     declared_rules = {
         item.output for item in manifest.files if item.output.startswith(".agents/rules/")
     }
     assert declared_rules == set(manifest.rules)
-    assert ".agents/rules/interactive-testing.md" in manifest.rules
+    assert ".agents/rules/interactive-testing.md" not in manifest.rules
 
     for name in (f"Guide {template_id}.nvim".replace(" ", "-"), f"other_{template_id}_space"):
         names = normalize_names(name)
         rendered = render_project(manifest, names)
         files = {item.path: item.content for item in rendered.files}
-        rule = files[".agents/rules/interactive-testing.md"]
-        compact_rule = " ".join(rule.split())
-
-        for needle in (
-            "agent-tty skills get agent-tty",
-            "agent-tty doctor --json",
-            "AGENT_TTY_HOME",
-            "result.ok",
-            "result.timedOut",
-            "Chromium",
-            "actual key presses",
-            "timeout",
-            "hit-enter",
-            "Lua callbacks",
-            "unverified",
-            "scripts/dev.lua",
-            "user's working Neovim",
-            "cleanup",
-            "lux.toml",
-            "separate rows or columns",
-            "screenshot baselines",
-        ):
-            assert needle in compact_rule, (template_id, needle)
-
         agents = files["AGENTS.md"]
+        testing = files[".agents/rules/testing.md"]
+        debugging = files[".agents/rules/debugging.md"]
+
+        assert ".agents/rules/interactive-testing.md" not in files
+        for text in (agents, testing, debugging):
+            assert "interactive-testing.md" not in text
+        assert "agent-tty" not in files["lux.toml"]
         assert agents == files["CLAUDE.md"]
-        assert ".agents/rules/interactive-testing.md" in agents
-        assert any(
-            ".agents/rules/interactive-testing.md" in line and "|" in line
-            for line in agents.splitlines()
-        )
-        assert ".agents/rules/interactive-testing.md" in files[".agents/rules/testing.md"]
-        assert ".agents/rules/interactive-testing.md" in files[".agents/rules/debugging.md"]
 
         references = set(
             re.findall(
                 r"`((?:\.agents/rules|tests/scenarios)/[^`]+\.md)`",
-                "\n".join(
-                    (
-                        agents,
-                        files[".agents/rules/testing.md"],
-                        files[".agents/rules/debugging.md"],
-                        rule,
-                    )
-                ),
+                "\n".join((agents, testing, debugging)),
             )
         )
         for ref in references:
@@ -331,36 +318,53 @@ def test_interactive_rule_entries_and_scenarios_are_wired(template_id: str) -> N
         expected_scenario = SCENARIO_PATHS.get(template_id)
         if expected_scenario is None:
             assert not scenario_paths
-            for text in (
-                agents,
-                files[".agents/rules/testing.md"],
-                files[".agents/rules/debugging.md"],
-                rule,
-            ):
+            for text in (agents, testing, debugging):
                 assert "tests/scenarios/" not in text
             continue
 
         assert scenario_paths == {expected_scenario}
         scenario = files[expected_scenario]
+        compact = " ".join(scenario.split())
         assert names.command_name in scenario
         assert names.namespace in scenario
-        assert set(re.findall(r":[A-Z][A-Za-z0-9_]*", scenario)) == {":" + names.command_name}
-        for needle in (
-            "agent-tty skills get agent-tty",
-            "agent-tty doctor --json",
-            "AGENT_TTY_HOME",
-            "scripts/dev.lua",
-            "--cols 100 --rows 30",
-            "agent-tty destroy",
-            "agent-tty list --json",
-            "--timeout",
-            ".agents/rules/interactive-testing.md",
+        assert set(re.findall(r":[A-Z][A-Za-z0-9_]*", scenario)) <= {":" + names.command_name}
+        assert expected_scenario in agents
+        for forbidden in (
+            "agent-tty",
+            "AGENT_TTY",
+            "SID=",
+            "--cols",
+            "snapshot ",
+            "destroy ",
+            "screenshot",
         ):
-            assert needle in scenario, (template_id, needle)
+            assert forbidden not in scenario, (template_id, forbidden)
+        for needle in (
+            "Preconditions",
+            "scripts/dev.lua",
+            "real terminal",
+            "hit-enter",
+            "unverified",
+            "failure",
+            "cleanup",
+            ".agents/rules/testing.md",
+            "nvim-plugin-dev",
+            "authorized",
+        ):
+            assert needle in compact, (template_id, needle)
         if template_id == "tui":
-            for needle in ("Count: 0", "Count: 1", "Parity: odd", "Parity: even", "focus-restored"):
-                assert needle in scenario, needle
-            assert "--cols 90 --rows 26" in scenario
+            for needle in (
+                "Count: 0",
+                "Count: 1",
+                "Count: 2",
+                "Parity: odd",
+                "Parity: even",
+                "focus-restored",
+                "90x26",
+                "<CR>",
+            ):
+                assert needle in compact, needle
+            assert "reopen" in compact.lower()
         else:
             for needle in (
                 "state: completed",
@@ -370,10 +374,43 @@ def test_interactive_rule_entries_and_scenarios_are_wired(template_id: str) -> N
                 "cancelled from UI",
                 "delay_ms = 1500",
                 "timeout_ms = 20000",
+                "1500 ms",
                 "state: failed",
+                "missed cancellation window",
             ):
-                assert needle in scenario, needle
-        assert expected_scenario in agents
+                assert needle in compact, needle
+
+
+def _owned_guidance_texts() -> dict[str, str]:
+    repo_root = Path(__file__).resolve().parents[2]
+    texts: dict[str, str] = {}
+    for base in ("src/nvim_forge", "skills"):
+        for path in sorted((repo_root / base).rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            texts[path.relative_to(repo_root).as_posix()] = path.read_text(encoding="utf-8")
+    for rel in (
+        "README.md",
+        "docs/templates.md",
+        "docs/install.md",
+        "docs/testing.md",
+        "docs/release.md",
+        "docs/compatibility/nvim-pilot.md",
+        "docs/compatibility/tools.md",
+        "docs/development/scaffolding.md",
+        "docs/development/dependencies.md",
+    ):
+        path = repo_root / rel
+        if path.is_file():
+            texts[rel] = path.read_text(encoding="utf-8")
+    return texts
+
+
+def test_forge_owned_content_has_no_direct_optional_tool_reference() -> None:
+    for rel, text in _owned_guidance_texts().items():
+        assert "agent-tty" not in text.lower(), rel
+        assert "agent_tty" not in text.lower(), rel
+        assert "AGENT_TTY" not in text, rel
 
 
 def test_bundled_skill_docs_cover_interactive_guidance() -> None:
@@ -391,53 +428,58 @@ def test_bundled_skill_docs_cover_interactive_guidance() -> None:
     )
 
     for needle in (
-        ".agents/rules/interactive-testing.md",
+        ".agents/rules/testing.md",
         "tests/scenarios/panel.md",
         "tests/scenarios/stream.md",
-        "agent-tty skills get agent-tty",
-        "agent-tty doctor --json",
+        "nvim-plugin-dev",
+        "nvim-debug",
+        "nvim-pilot",
         "never auto-install",
         "automatic upgrade",
+        "included in generated projects",
     ):
         assert needle in skill_md, needle
-    assert "included in generated projects" in skill_md
+    assert "agent-tty" not in skill_md.lower()
 
     for needle in (
-        ".agents/rules/interactive-testing.md",
+        ".agents/rules/testing.md",
         "tests/scenarios/panel.md",
         "tests/scenarios/stream.md",
-        "agent-tty skills get agent-tty",
-        "agent-tty doctor --json",
-        "result.ok",
-        "result.timedOut",
-        "Chromium",
-        "AGENT_TTY_HOME",
-        "lux.toml",
+        "nvim-plugin-dev",
+        "authorized",
         "unverified",
         "separately",
+        "cquit 1",
     ):
         assert needle in testing, needle
+    for forbidden in ("agent-tty", "AGENT_TTY_HOME", "result.ok", "result.timedOut", "Chromium"):
+        assert forbidden not in testing, forbidden
+
+    for needle in (
+        "tests/scenarios/*.md",
+        "nvim-pilot",
+        "tests/scenarios/",
+        "automatic upgrade",
+        "historical `.agents/rules/interactive-testing.md`",
+    ):
+        assert needle in layout, needle
+    assert "agent-tty" not in layout.lower()
 
     for needle in (
         "interactive-testing.md",
-        "tests/scenarios/*.md",
-        "agent-tty",
-        "lux.toml",
-        "automatic upgrade",
-    ):
-        assert needle in layout, needle
-
-    for needle in (
-        ".agents/rules/interactive-testing.md",
         "tests/scenarios/panel.md",
         "tests/scenarios/stream.md",
-        "agent-tty skills get agent-tty",
-        "agent-tty doctor --json",
-        "result.ok",
-        "result.timedOut",
-        "Chromium",
+        "nvim-plugin-dev",
+        "nvim-pilot",
+        "nvim-debug",
+        "core",
+        "optional",
+        "`--no-mcp`",
         "unverified",
         "tests/scenarios/*.md",
         "automatic upgrade",
+        "install --dry-run",
     ):
         assert needle in templates_doc, needle
+    for forbidden in ("agent-tty", "AGENT_TTY_HOME", "result.ok", "result.timedOut", "Chromium"):
+        assert forbidden not in templates_doc, forbidden

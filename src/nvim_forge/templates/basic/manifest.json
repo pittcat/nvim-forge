@@ -101,11 +101,6 @@
       "role": "engineering"
     },
     {
-      "source": "shared/files/rule_interactive_testing.md.j2",
-      "output": ".agents/rules/interactive-testing.md",
-      "role": "engineering"
-    },
-    {
       "source": "files/lua_init.lua.j2",
       "output": "lua/{{ namespace }}/init.lua",
       "role": "implementation"
@@ -205,8 +200,7 @@
     ".agents/rules/neovim-api.md",
     ".agents/rules/dependencies.md",
     ".agents/rules/testing.md",
-    ".agents/rules/debugging.md",
-    ".agents/rules/interactive-testing.md"
+    ".agents/rules/debugging.md"
   ],
   "features": {
     "command": true,

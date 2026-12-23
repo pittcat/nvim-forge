@@ -1,169 +1,98 @@
 # Scenario: Streaming UI interaction — {{ project_name }}
 
-Use this scenario to verify streaming completion, cancellation and cleanup
-through real keys and a real terminal. It complements, and never replaces,
-the native `mini.test` suites. Follow `.agents/rules/interactive-testing.md`
-for the general safety, observation, evidence and cleanup rules.
+Use this scenario to verify streaming completion, cancellation, failure and
+cleanup through real key presses in a real terminal. It complements, and never
+replaces, the native `mini.test` suites. It is written for both people and
+agents: each step names the input, the expected visible result and the failure
+criteria. Follow `.agents/rules/testing.md` for native test commands, reference
+baselines and result reporting.
 
 ## Preconditions
 
 - Run from the project root after `lx sync --lua-version 5.1`.
-- Use an isolated terminal data directory for this run:
-  `export AGENT_TTY_HOME="$(mktemp -d)"`.
-- Read the upstream guide with `agent-tty skills get agent-tty`, then run
-  `agent-tty doctor --json` and record the exit code, `result.ok` and each
-  capability. If screenshot support is unavailable but text snapshot/wait
-  works, continue text verification and mark image checks unverified.
-- Create one fresh session per attempt, record its session id, and use a
-  100x30 terminal:
-
-```bash
-SID=$(agent-tty create --cwd "$PWD" --cols 100 --rows 30 --json -- \
-  "$(command -v nvim)" -l scripts/dev.lua | jq -r '.result.sessionId')
-agent-tty wait "$SID" --screen-stable-ms 300 --timeout 5000 --json
-agent-tty snapshot "$SID" --format text --json
-```
-
-Every wait below must have a timeout; never use fixed sleeps, command echo,
-old snapshots or direct Lua callbacks as interaction evidence.
+- The plugin module is `{{ namespace }}` and the public command is
+  `:{{ command_name }}`.
+- Start a fresh isolated development instance for each attempt with
+  `nvim -l scripts/dev.lua`; it isolates HOME/XDG directories. Use a 100x30
+  terminal and synthetic data only. Never operate the user's working Neovim
+  instance or another task's session.
+- Interactive automation is optional. When an authorized client connects to a
+  Neovim instance and the upstream `nvim-plugin-dev` skill is installed, that
+  skill can drive the terminal steps; it owns authorization, tool choice,
+  observation and cleanup details. If that automation is unavailable or not
+  authorized, perform the steps manually in a real terminal. Do not install
+  tools or change client or tool configuration implicitly.
 
 ## 1. Default fixture completion
 
-1. Open the streaming UI with the public command as real input:
-
-   ```bash
-   agent-tty type "$SID" ':{{ command_name }}' --append-newline --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   Only if the current screen visibly shows a hit-enter prompt, send
-   `agent-tty send-keys "$SID" Enter --json`, then snapshot again.
-
-2. Wait on observable state with a bounded timeout, then re-check the current
-   screen:
-
-   ```bash
-   agent-tty wait "$SID" --text 'state: completed' --timeout 5000 --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   Expected: `state: completed | transport: fixture`, the response
-   `Deterministic fixture response`, and the last event `done`. Capture a
-   screenshot when screenshot capability is available.
-3. Close the UI with the real key `q`:
-
-   ```bash
-   agent-tty type "$SID" 'q' --json
-   agent-tty wait "$SID" --screen-stable-ms 250 --timeout 3000 --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   Expected: the floating UI is gone and the normal buffer is visible again.
+1. Type `:{{ command_name }}` as real input and inspect the current screen. If
+   it visibly shows a hit-enter prompt, press Enter once and inspect again.
+2. Wait with a bounded timeout for `state: completed`, then inspect the current
+   screen. Expected: `state: completed | transport: fixture`, the response
+   `Deterministic fixture response`, and the last event `done`.
+3. Press the real key `q` and inspect the current screen. Expected: the
+   floating UI is gone and the normal buffer is visible again.
 
 ## 2. Cancellation from streaming state
 
-1. Temporarily slow the fixture and widen the timeout through the public
-   configuration command, then close any hit-enter prompt and re-open the UI:
-
-   ```bash
-   agent-tty type "$SID" \
-     ":lua require('{{ namespace }}').setup({ delay_ms = 1500, timeout_ms = 20000 })" \
-     --append-newline --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   If the current screen shows a hit-enter prompt, send Enter; then type
-   `:{{ command_name }}` with `--append-newline`, handle any visible
-   hit-enter prompt, and snapshot again. This opens a new session with the
-   temporary delay/timeout settings.
-
-2. Wait for the streaming state with a bounded timeout and immediately send
-   the real key `c` after confirming the state on the current screen:
-
-   ```bash
-   agent-tty wait "$SID" --text 'state: streaming' --timeout 5000 --json
-   agent-tty snapshot "$SID" --format text --json
-   agent-tty type "$SID" 'c' --json
-   ```
-
-   The fixture emits a chunk every 1500 ms, so press `c` as soon as the
-   streaming snapshot is confirmed. If the session already completed or
-   cancelled before you could act, record the missed cancellation window for
-   that attempt, go back to step 1 with a fresh session, and do not record a
-   cancellation pass from the missed attempt.
-
-3. Verify the cancelled state and the UI reason:
-
-   ```bash
-   agent-tty wait "$SID" --text 'state: cancelled' --timeout 5000 --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   Expected: `state: cancelled | transport: fixture` and the last event
-   `cancelled: cancelled from UI`. Capture the current response text from this
-   snapshot.
-
+1. Slow the fixture and widen the timeout through the public configuration
+   command:
+   `:lua require('{{ namespace }}').setup({ delay_ms = 1500, timeout_ms = 20000 })`.
+   Close any visible hit-enter prompt, then type `:{{ command_name }}` with the
+   same prompt handling and inspect the current screen. This opens a new
+   session with the temporary delay/timeout settings.
+2. Wait with a bounded timeout for `state: streaming`, inspect the current
+   screen, then immediately press the real key `c`. The fixture emits a chunk
+   every 1500 ms. If the session already completed or cancelled before you
+   could act, record the missed cancellation window as unverified for that
+   attempt and retry with a fresh instance; never record a cancellation pass
+   from a missed attempt.
+3. Wait with a bounded timeout for `state: cancelled` and inspect the current
+   screen. Expected: `state: cancelled | transport: fixture` and the last event
+   `cancelled: cancelled from UI`. Record the current response text from this
+   screen.
 4. Cross the next expected output interval (1500 ms) with a bounded
-   observation wait, then compare the current snapshot with the cancelled
-   snapshot:
-
-   ```bash
-   agent-tty wait "$SID" --screen-stable-ms 1600 --timeout 4000 --json
-   agent-tty snapshot "$SID" --format text --json
-   ```
-
-   Expected: the state is still `cancelled`, `cancelled from UI` is still the
-   last event, and the response text has not grown or gained another chunk.
-   If new output appears after cancellation, record a failure with both
-   snapshots; do not treat the earlier snapshot as proof.
+   observation wait, then inspect the current screen again. Expected: the
+   state is still `cancelled`, `cancelled from UI` is still the last event, and
+   the response text has not grown or gained another chunk. If new output
+   appears after cancellation, record a failure with both observations.
 
 ## 3. Failure and timeout cleanup paths
 
-Run these in a fresh session if a failure/timeout cleanup check is required,
-and restore fixture settings afterwards when reusing the instance:
+Run these in a fresh instance if a failure or timeout cleanup check is
+required, and restore fixture settings afterwards when reusing the instance:
 
 - **Timeout state**: configure
   `:lua require('{{ namespace }}').setup({ delay_ms = 1500, timeout_ms = 500 })`,
   open the UI, wait with a bounded timeout for `state: failed`, confirm the
   timeout message on the current screen, press `q`, and verify the UI closes.
 - **Failure state**: configure
-  `:lua require('{{ namespace }}').setup({ transport = 'cli' })`, open the
-  UI, wait with a bounded timeout for `state: failed`, confirm the transport
-  error is visible, press `q`, and verify the UI closes.
+  `:lua require('{{ namespace }}').setup({ transport = 'cli' })`, open the UI,
+  wait with a bounded timeout for `state: failed`, confirm the transport error
+  is visible, press `q`, and verify the UI closes.
 
-For both paths, the session must not leave a window, buffer or active
-process behind. Re-open with `:{{ command_name }}` and verify the UI still
-starts a fresh session cleanly.
+For both paths, the session must not leave a window, buffer or active process
+behind. Re-open with `:{{ command_name }}` and verify the UI starts a fresh
+session cleanly.
 
-## Failure evidence
+## Failure criteria
 
-- If a bounded wait times out (non-zero exit code or `result.timedOut: true` /
-  `result.matched: false`) or the current screen does not match, stop that
-  path, capture a fresh snapshot (and a screenshot when available), and record
-  the step, expected value, actual value, condition and timeout. Do not
-  convert a timeout into a pass or rely on the envelope `ok` alone.
-- If a cancel press was too late or the target state never appeared, preserve
-  the last screen, exit cleanly, and report the condition as unverified or
-  failed with the snapshot evidence.
+- Missing expected text, an unexpected state, output growth after cancellation,
+  a leftover window/buffer/process, or a bounded wait timeout is a failure.
+- A missed cancellation window, an observation taken from a stale screen, or
+  unavailable automation is unverified rather than passed. Record the step,
+  expected and actual values, the condition and the timeout used.
+- Never convert a timeout or an unobserved step into a pass.
 
 ## Exit and cleanup
 
-1. Close the UI with real `q` when it is open, then exit Neovim normally with
-   typed `:qa!` (handle a visible hit-enter prompt only when it is shown).
-2. Destroy only the session created for this run and verify the list:
-
-   ```bash
-   agent-tty destroy "$SID" --json
-   agent-tty list --json
-   ```
-
-   Check for residual sessions, child `nvim`/`scripts/dev.lua` processes from
-   this run and leftover temporary directories (including an
-   `nvim-forge-dev-*` sandbox); record any residual instead of claiming
-   cleanup. If a session is destroyed before Neovim exits, the dev launcher may
-   not remove its sandbox; remove only that run's confirmed exact sandbox
-   directory and report it separately. Destroying a session does not delete its
-   logs: keep only the sanitized snapshots/screenshots needed for review and do
-   not commit raw recordings or personal configuration.
-3. Report native tests, TTY checks, MCP checks (if used) and cleanup as
-   separate results.
+1. Close the UI with the real key `q` when it is open, then exit Neovim
+   normally with typed `:qa!` (handle a visible hit-enter prompt only when it
+   is shown).
+2. Confirm that no child Neovim process, window or buffer, or temporary
+   `nvim-forge-dev-*` sandbox from this run remains. If an automation skill
+   created a session or sandbox, let that skill's own cleanup procedure remove
+   only what it created. Report any residual instead of claiming cleanup.
+3. Report native tests, terminal interaction checks, MCP or automation checks
+   (if used) and cleanup as separate results. A pass requires the observation
+   that proved it.

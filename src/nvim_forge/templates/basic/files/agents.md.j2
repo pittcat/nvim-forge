@@ -46,7 +46,7 @@ Read the relevant rule file before editing:
 | Add a configuration option | `.agents/rules/architecture.md` (validation), `.agents/rules/testing.md` |
 | Add or change Lua dependencies | `.agents/rules/dependencies.md` |
 | Write or fix tests | `.agents/rules/testing.md` |
-| Change command output, notifications, key handling, floating windows or screen layout | `.agents/rules/interactive-testing.md` |
+| Change command output, notifications, key handling, floating windows or screen layout | `.agents/rules/testing.md` |
 | Reproduce or debug a failure | `.agents/rules/debugging.md` |
 | Release / package the plugin | `.agents/rules/dependencies.md` |
 
@@ -121,9 +121,14 @@ A change is complete only when:
 
 ## Debugging and MCP
 
-- Native debugging workflow: `.agents/rules/debugging.md`.
+- Native debugging workflow: `.agents/rules/debugging.md`; native tests and
+  `scripts/dev.lua` are complete without MCP or any optional tool.
 - If `.mcp.json` / `.codex/config.toml` and `.agents/skills` / `.claude/skills`
-  exist, the project is set up for `nvim-pilot` sandbox debugging. Client trust
-  and MCP connection must be confirmed inside the client; file presence alone
-  is not proof. The local `nvim-plugin-dev` skill guides sandbox reproduction.
+  exist, client trust, connection and tool availability must still be confirmed
+  inside the client; file presence alone is not proof. When the installed
+  upstream skills are available and authorized, use `nvim-pilot` to connect,
+  `nvim-plugin-dev` to reproduce a plugin fix in an isolated instance and
+  `nvim-debug` for read-only diagnosis of a working instance. If they are
+  unavailable or unauthorized, follow the native rules (and the project
+  scenario when present) and report automation as unverified.
 - This project never contains the `nvim-forge` global skill.

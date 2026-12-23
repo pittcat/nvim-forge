@@ -2,38 +2,42 @@
 
 ## Generated interactive testing guidance
 
-All five templates generate `.agents/rules/interactive-testing.md` and link it
-from `AGENTS.md`, `CLAUDE.md`, `.agents/rules/testing.md` and
-`.agents/rules/debugging.md`. The rule covers choosing between mini.test,
-trusted nvim-pilot checks and a real terminal, reproducing before fixing,
-sending real keys, bounded waits with hit-enter prompt handling, isolated
-cleanup and separate result reporting. `tui` projects also generate
-`tests/scenarios/panel.md`; `agent` projects generate
-`tests/scenarios/stream.md`. Other templates have no scenario file.
+All five templates generate `.agents/rules/testing.md` and
+`.agents/rules/debugging.md`; `AGENTS.md` and `CLAUDE.md` link to the local
+rules. The rules cover choosing between native mini.test suites and real
+terminal reproduction, reproducing before fixing, sending real keys, bounded
+waits with hit-enter handling, isolated runs and separate result reporting.
+`tui` projects generate `tests/scenarios/panel.md`; `agent` projects generate
+`tests/scenarios/stream.md`. Other templates have no scenario file. Older
+projects may still contain a historical `.agents/rules/interactive-testing.md`
+file; `init` leaves it untouched, so review and merge it manually against the
+current rules and scenarios.
 
-- `agent-tty` is optional and is never added to `lux.toml` or plugin runtime
-  dependencies. Native `scripts/test.lua` suites and smoke checks remain
-  mandatory and must work without it.
-- Start a TTY check with `agent-tty skills get agent-tty`, an isolated
-  `AGENT_TTY_HOME`, and `agent-tty doctor --json`; record the exit code,
-  top-level envelope `ok`, `result.ok` and each capability. Top-level `ok` can
-  stay true while `result.ok` is false or a capability is degraded (for example
-  a missing Chromium screenshot backend); continue with text snapshot/wait
-  checks and mark image checks unverified instead of silently installing
-  tools. Treat non-zero wait exit codes or `result.timedOut: true` /
-  `result.matched: false` as wait failures even when `ok` is true.
-- Use the project dev instance from the project root (`nvim -l scripts/dev.lua`)
-  and synthetic data only; never operate a user's working Neovim instance.
-  Read the current snapshot before input, send `Enter` only for a visible
-  hit-enter prompt, and bound every wait with a timeout rather than fixed
-  sleeps, command echo or Lua callbacks. Clean up sessions on success,
-  failure, timeout and cancellation, verify `agent-tty list --json` and
-  residual processes/directories, and never commit raw sessions or credentials.
-- Report native tests, TTY checks, MCP checks and cleanup separately; a pass
-  needs observed evidence, missing tools/capabilities are unverified, and one
-  passing row never offsets a failing row.
+- Generated projects never require an optional terminal automation tool: the
+  native `scripts/test.lua` suites and smoke checks stay mandatory and must
+  work with `--no-mcp` and without any optional tool.
+- Start a terminal check in a fresh isolated development instance from the
+  project root (`nvim -l scripts/dev.lua`) with synthetic data only; never
+  operate a user's working Neovim instance. Read the current screen before
+  each input, send `Enter` only for a visible hit-enter prompt, and bound every
+  wait with a timeout rather than fixed sleeps, command echo or direct Lua
+  callbacks.
+- When an authorized client connects and the upstream `nvim-plugin-dev` skill
+  is installed, it owns automation, authorization, observation and cleanup
+  details; follow the installed skill. Otherwise perform the same scenario
+  steps manually in a real terminal. Do not install tools or change client
+  configuration implicitly.
+- Clean up on success, failure, timeout and cancellation: close the UI, exit
+  Neovim normally, remove only this run's created resources and verify no
+  child Neovim process or temporary `nvim-forge-dev-*` sandbox remains. Never
+  commit raw terminal recordings or credentials.
+- Report native tests, interactive checks, MCP/automation checks and cleanup
+  separately; a pass needs observed evidence, missing tools or unavailable
+  automation are unverified, and one passing row never offsets a failing row.
 - Screenshot baselines are never updated automatically; keep explicit
   `NVIM_FORGE_UPDATE_SCREENSHOTS=1` updates and the project's screenshot rules.
+
+## Native test workflow
 
 - Framework: `mini.test` from pinned `mini-nvim` v0.18.0 (Lux test dependency).
 - Layers: `tests/unit/test_*.lua` (pure logic), `tests/integration/test_*.lua`
@@ -102,6 +106,4 @@ errors exit non-zero promptly while keeping the `file:line` location in stderr.
 On timeout terminate the process group first, then bounded force-kill and wait
 for reaping, and finally remove only this run's temporary directory. Check
 that no wrapper, child Neovim or temp directory from the run remains; an
-unrelated working Neovim instance must stay alive. The acceptance plan's
-isolated consumer stage repeats these checks around the client Bash timeout
-(P2-4).
+unrelated working Neovim instance must stay alive.

@@ -25,7 +25,8 @@ included in generated projects, and `nvim-forge new` / `init` never install it.
 | Test suites, failure gates, machine-readable reports | `references/testing.md` |
 | Project MCP configs, project skills, sandbox debugging and client trust | `references/mcp-integration.md` |
 | Local build, artifacts and publish dry-run | `references/release.md` |
-| Interactive testing (keys/focus/render/streaming) | Enter through the generated project's `AGENTS.md` / `.agents/rules/interactive-testing.md` (plus `tests/scenarios/panel.md` or `tests/scenarios/stream.md` when present); this global skill only points there |
+| Interactive testing (keys/focus/render/streaming) | Enter through the generated project's `AGENTS.md`, `.agents/rules/testing.md` and the applicable `tests/scenarios/*.md`; upstream nvim-pilot skills own any automation details |
+| Task routing to upstream nvim-pilot skills (names, purposes, core vs optional) | `references/mcp-integration.md` |
 
 ## Common workflow
 
@@ -107,37 +108,35 @@ cannot prove client trust or MCP connectivity; confirm that inside the client.
 ### 5. Debug inside a generated project
 
 After entering the project directory, prefer the project's own entry points
-and rules. For plugin reproduction/verification in an isolated sandbox, use the
-project-installed upstream **`nvim-plugin-dev`** skill (and `nvim-debug` for
-read-only diagnosis of an authorized working instance, `nvim-performance` for
-timing). Do not copy those upstream skills into this project or this skill.
-See `references/mcp-integration.md` for exact sandbox flow and trust rules.
+and rules: `AGENTS.md`/`CLAUDE.md`, `.agents/rules/testing.md`,
+`.agents/rules/debugging.md` and, when present, `tests/scenarios/*.md`.
 
-For interactive defects (keys, focus, modes, rendering, streaming UI), follow
-the project's `.agents/rules/interactive-testing.md`; `tui` and `agent`
-projects ship repeatable terminal scenarios under `tests/scenarios/`.
-`agent-tty` and MCP are optional development aids: never add them to
-`lux.toml`, runtime dependencies or the Forge CLI, and never auto-install
-them. Read `agent-tty skills get agent-tty`, use an isolated terminal home
-and check `agent-tty doctor --json` including exit code, `result.ok` and
-individual capabilities before reporting TTY evidence.
+For a plugin reproduction or verification request in an isolated instance,
+use the project-installed upstream **`nvim-plugin-dev`** skill when it is
+available and the client is authorized to use it; use `nvim-pilot` to connect
+or confirm an authorized instance and `nvim-debug` for read-only diagnosis of
+an authorized working instance (`nvim-performance` for timing when the
+installed nvim-pilot provides it). Do not copy those upstream skills into the
+project or this skill; see `references/mcp-integration.md` for the routing
+table, core vs optional distinction and authorization rules. Without MCP,
+without authorization, or when an upstream skill is missing, follow the
+project's native rules and replay the applicable scenario manually; never
+require installing an optional tool before doing the native work.
 
-MCP is optional: `--no-mcp` projects and clients without MCP authorization
-still complete diagnosis, tests, checks, build and local release with native
-`scripts/test.lua` and `nvim-forge` commands. When using `debug_sandbox`,
-reuse one frozen input set (ordered `plugin_dirs`, `plugin_source:"copy"`,
-`allow_network`, `startup_timeout_ms`, `ttl_ms`) for both `plan` and `create`;
-`create` changes only `action` plus confirmation and the exact `trust_digest`.
-A `confirmation_required` response means show the new plan/digest and stop, not
-blind retry. Keep the project-locked `mini.nvim` v0.18.0 files separate from
-the old server's trusted control file; on `runner_invalid` record the error,
-fall back to native tests and leave MCP suite verification unverified while
-keeping real test failures as failures. Save `experiment_id`, `pid`,
-`private_root` and timestamps outside the experiment, destroy in the same
-session on every exit, verify `cleanup.process_reaped`,
-`cleanup.directory_removed` and `list`, and after a restart reconcile recorded
-identity/ownership before any manual cleanup (empty `list` or
-`unknown experiment` still requires checking the recorded directory).
+For interactive defects (keys, focus, modes, rendering, streaming UI), use the
+project's `tests/scenarios/` steps when present: `tui` ships
+`tests/scenarios/panel.md` and `agent` ships `tests/scenarios/stream.md`.
+The same steps work manually and with an authorized automation skill; report
+native tests, interactive checks, automation/MCP checks and cleanup
+separately, and mark anything you could not observe as unverified.
+
+MCP and any terminal automation are optional development aids: never add them
+to `lux.toml`, runtime dependencies or the Forge CLI, and never auto-install
+them or modify client or user configuration. `--no-mcp` projects and clients
+without MCP authorization still complete diagnosis, tests, checks, build and
+local release with native `scripts/test.lua` and `nvim-forge` commands. When
+you use upstream skills, their own instructions own request shapes,
+authorization, sandbox lifecycle and cleanup; follow them as installed.
 
 ## Safety rules
 

@@ -19,7 +19,15 @@
   environment error (exit 3). Assertion failures, abnormal termination, invalid
   or empty mini.test JSON reports and timeouts fail (exit 4), never pass.
 - For user-visible commands, messages, windows, key handling, focus or screen
-  layout changes, follow `.agents/rules/interactive-testing.md`; native
-  assertions remain mandatory. When adopting an older project, preserve user
-  scripts and merge template migration differences manually instead of
-  overwriting them.
+  layout changes, native assertions remain mandatory and must work without any
+  optional tool.{% if template_id == "tui" %} Replay `tests/scenarios/panel.md`
+  with real keys in a fresh isolated development instance and re-observe the
+  current screen before reporting an interactive pass.{% elif template_id == "agent" %} Replay
+  `tests/scenarios/stream.md` with real keys in a fresh isolated development
+  instance and re-observe the current screen before reporting an interactive
+  pass.{% else %} Reproduce the behavior with real input in a fresh isolated
+  development instance and re-observe the current screen before reporting an
+  interactive pass.{% endif %} Upstream skills, when installed and authorized,
+  may own automation details; never make them required. When adopting an older
+  project, preserve user scripts and merge template migration differences
+  manually instead of overwriting them.

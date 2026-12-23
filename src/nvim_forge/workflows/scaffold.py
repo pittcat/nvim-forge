@@ -9,12 +9,12 @@ import shutil
 import stat
 import tempfile
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from nvim_forge import project as project_module
 from nvim_forge.adapters import GitAdapter, NeovimAdapter, minimal_env
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS
 from nvim_forge.adapters.versions import parse_version, version_at_least
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
@@ -121,14 +121,18 @@ def _mcp_result_data(
     installed: bool,
     config_files: list[str],
     skill_dirs: list[str],
-    skill_counts: dict[str, int] | None = None,
+    skill_counts: dict[str, Any] | None = None,
+    pilot: mcp.PilotPrecheck | None = None,
 ) -> dict[str, Any]:
+    listing = pilot.listing if enabled and pilot is not None else None
     data: dict[str, Any] = {
         "enabled": enabled,
         "installed": installed,
         "configs": list(config_files) if enabled else [],
         "skill_dirs": list(skill_dirs) if enabled else [],
         "skills": skill_counts or {},
+        "listed_skills": [entry.name for entry in listing.entries] if listing else [],
+        "optional_skills_missing": list(listing.optional_missing) if listing else [],
         "pending_client_confirmation": mcp.PENDING_CLIENT_CONFIRMATION if enabled else None,
     }
     if not enabled:
@@ -137,6 +141,14 @@ def _mcp_result_data(
             "`nvim-forge init` without --no-mcp later to add them."
         )
     return data
+
+
+def _add_optional_skill_diagnostic(result: Result[Any], pilot: mcp.PilotPrecheck | None) -> None:
+    if pilot is None:
+        return
+    message = pilot.optional_missing_message()
+    if message:
+        result.add_diagnostic("warning", "optional_skill_missing", message)
 
 
 PROJECT_METADATA = project_module.PROJECT_METADATA
@@ -190,7 +202,7 @@ def run_new(
     base = path if path is not None else config.cwd
     target = resolve_target_directory(base, name)
     nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
-    mcp_adapter = None if no_mcp else mcp.precheck_nvim_pilot(config)
+    pilot = None if no_mcp else mcp.precheck_nvim_pilot(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
 
@@ -204,9 +216,10 @@ def run_new(
             installed=False,
             config_files=list(manifest.mcp_files),
             skill_dirs=list(manifest.mcp_skill_dirs),
+            pilot=pilot,
         )
         mcp_data["planned"] = True
-        return Result(
+        result = Result(
             data={
                 "dry_run": True,
                 "template": manifest.id,
@@ -220,6 +233,8 @@ def run_new(
             },
             message=_new_summary(names, target, file_entries, True) + _next_step_hint(dry_run=True),
         )
+        _add_optional_skill_diagnostic(result, pilot)
+        return result
 
     try:
         staging = Path(tempfile.mkdtemp(prefix=".nvim-forge-", dir=target.parent))
@@ -245,8 +260,9 @@ def run_new(
             installed=False,
             config_files=list(manifest.mcp_files),
             skill_dirs=list(manifest.mcp_skill_dirs),
+            pilot=pilot,
         )
-        if not no_mcp and mcp_adapter is not None:
+        if not no_mcp and pilot is not None:
             for plan in mcp.plan_mcp_configs(staging):
                 if plan.status not in {"create", "update"} or plan.content is None:
                     raise TemplateError(
@@ -256,9 +272,10 @@ def run_new(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(plan.content, encoding="utf-8", newline="\n")
             skill_counts = mcp.install_project_skills(
-                mcp_adapter,
+                pilot.adapter,
                 staging,
                 list(manifest.mcp_skill_dirs),
+                listing=pilot.listing,
             )
             mcp_data = _mcp_result_data(
                 enabled=True,
@@ -266,6 +283,7 @@ def run_new(
                 config_files=list(manifest.mcp_files),
                 skill_dirs=list(manifest.mcp_skill_dirs),
                 skill_counts={key: int(value["files"]) for key, value in skill_counts.items()},
+                pilot=pilot,
             )
         # Validate syntax from the actual staged tree as a final gate.
         lua_paths = [
@@ -320,6 +338,7 @@ def run_new(
     )
     for level, code, message in diagnostics:
         result.add_diagnostic(level, code, message)
+    _add_optional_skill_diagnostic(result, pilot)
     return result
 
 
@@ -439,13 +458,48 @@ class _Transaction:
                 info.st_ino,
             )
 
-    def record_skill_dir(self, directory: Path, before: set[str], existed: bool) -> None:
+    @staticmethod
+    def _no_symlink_components(root: Path, path: Path) -> bool:
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            return False
+        if root.is_symlink():
+            return False
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                return False
+        return True
+
+    def record_skill_dir(
+        self,
+        directory: Path,
+        before: set[str],
+        existed: bool,
+        *,
+        managed_files: Sequence[str] = (),
+        before_dirs: set[str] | None = None,
+    ) -> None:
+        missing_ancestors: list[Path] = []
+        current = directory.parent
+        while current != self.root and current.is_relative_to(self.root):
+            if not os.path.lexists(current):
+                missing_ancestors.append(current)
+            if current == current.parent:
+                break
+            current = current.parent
         self.skill_dirs.append(
             {
                 "directory": directory,
                 "before": before,
+                "before_dirs": before_dirs or set(),
                 "existed": existed,
+                "managed_files": tuple(managed_files),
                 "created": {},
+                "created_dirs": set(),
+                "ancestors": missing_ancestors,
             }
         )
 
@@ -457,19 +511,31 @@ class _Transaction:
         if record is None or directory.is_symlink() or not directory.is_dir():
             return
         before: set[str] = record["before"]
+        before_dirs: set[str] = record["before_dirs"]
         created: dict[Path, tuple[str, int, int]] = record["created"]
-        for path in sorted(directory.rglob("*")):
-            if path.is_symlink() or not path.is_file():
-                continue
-            rel = path.relative_to(directory).as_posix()
-            if rel in before or rel.split("/", 1)[0] not in EXPECTED_SKILLS:
+        for rel in record["managed_files"]:
+            if rel in before:
                 continue
             try:
+                path = safe_join(directory, rel)
                 info = path.lstat()
+            except (OSError, PathSafetyError):
+                continue
+            if not stat.S_ISREG(info.st_mode) or path.is_symlink():
+                continue
+            if not self._no_symlink_components(directory, path):
+                continue
+            try:
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
             except OSError:
                 continue
             created[path] = (digest, info.st_dev, info.st_ino)
+            parent = Path(rel).parent
+            while parent != Path("."):
+                rel_dir = parent.as_posix()
+                if rel_dir not in before_dirs:
+                    record["created_dirs"].add(rel_dir)
+                parent = parent.parent
 
     def commit(self) -> None:
         self.created_files.clear()
@@ -483,29 +549,54 @@ class _Transaction:
             if directory.is_symlink() or not directory.is_dir():
                 continue
             for path, (digest, dev, ino) in reversed(list(record["created"].items())):
+                if not self._no_symlink_components(directory, path):
+                    continue
                 if self._same_regular(path, dev, ino, digest):
-                    path.unlink(missing_ok=True)
-            for item in sorted(
-                (p for p in directory.rglob("*") if p.is_dir() and not p.is_symlink()),
-                key=lambda p: len(p.parts),
-                reverse=True,
-            ):
+                    with contextlib.suppress(OSError):
+                        path.unlink(missing_ok=True)
+            created_dirs = sorted(
+                record["created_dirs"], key=lambda item: item.count("/"), reverse=True
+            )
+            for rel_dir in created_dirs:
+                candidate = directory / rel_dir
+                if not self._no_symlink_components(directory, candidate):
+                    continue
+                if candidate.is_symlink() or not candidate.is_dir():
+                    continue
                 with contextlib.suppress(OSError):
-                    item.rmdir()
+                    candidate.rmdir()
             if not record["existed"]:
                 with contextlib.suppress(OSError):
                     directory.rmdir()
         for path, (data, written_sha) in self.backups.items():
+            if not self._no_symlink_components(self.root, path):
+                continue
             if self._regular_sha(path) == written_sha:
                 with contextlib.suppress(OSError):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     atomic_write_bytes(path, data, overwrite=True)
         for path, (digest, dev, ino) in reversed(list(self.created_files.items())):
+            if not self._no_symlink_components(self.root, path):
+                continue
             if self._same_regular(path, dev, ino, digest):
-                path.unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
         for directory in sorted(set(self.created_dirs), key=lambda p: len(p.parts), reverse=True):
+            if directory.is_symlink():
+                continue
+            if not self._no_symlink_components(self.root, directory):
+                continue
             with contextlib.suppress(OSError):
                 directory.rmdir()
+        for record in reversed(self.skill_dirs):
+            ancestors = sorted(record["ancestors"], key=lambda p: len(p.parts), reverse=True)
+            for ancestor in ancestors:
+                if ancestor.is_symlink():
+                    continue
+                if not self._no_symlink_components(self.root, ancestor):
+                    continue
+                with contextlib.suppress(OSError):
+                    ancestor.rmdir()
         self.commit()
 
 
@@ -532,7 +623,7 @@ def run_init(
     metadata_conflicts = list(selection.conflicts)
     manifest = load_template(template_id)
     nvim_adapter = _require_neovim(config, minimum_version=manifest.min_nvim)
-    mcp_adapter = None if no_mcp else mcp.precheck_nvim_pilot(config)
+    pilot = None if no_mcp else mcp.precheck_nvim_pilot(config)
     rendered = _render(manifest, names)
     validate_rendered_lua_syntax(nvim_adapter, rendered, env=minimal_env(config.env))
 
@@ -587,9 +678,11 @@ def run_init(
         installed=False,
         config_files=list(manifest.mcp_files),
         skill_dirs=list(manifest.mcp_skill_dirs),
+        pilot=pilot,
     )
     skill_creates: dict[str, list[str]] = {}
-    if not no_mcp and mcp_adapter is not None:
+    pre_skill_plans: dict[str, Any] = {}
+    if not no_mcp and pilot is not None:
         config_plans = mcp.plan_mcp_configs(root)
         for plan in config_plans:
             if plan.status == "conflict":
@@ -606,25 +699,44 @@ def run_init(
             else:
                 file_entries.append({"path": plan.path, "role": "config", "status": "unchanged"})
         for rel in manifest.mcp_skill_dirs:
-            plan = mcp_adapter.inspect_skills_dir(root / rel)
-            if plan.returncode not in {0, 1}:
+            try:
+                directory = safe_join(root, rel)
+            except PathSafetyError as exc:
+                conflicts.append(
+                    {
+                        "path": rel,
+                        "kind": "path_escape",
+                        "message": str(exc),
+                    }
+                )
+                continue
+            if directory.is_symlink():
+                conflicts.append(
+                    {
+                        "path": rel,
+                        "kind": "path_escape",
+                        "message": "skills directory is a symbolic link",
+                    }
+                )
+                continue
+            plan = pilot.adapter.inspect_skills_dir(directory)
+            if not plan.valid:
                 raise EnvironmentProblemError(
-                    f"failed to inspect existing skills in {rel}: {plan.stderr.strip()}",
+                    f"failed to confirm existing skills in {rel}: "
+                    f"{plan.parse_error or plan.stderr.strip() or 'unknown error'}",
                     code="skill_inspect_failed",
+                    details={"directory": rel, "detail": plan.parse_error},
                 )
             if plan.conflicts:
                 for conflict_path in plan.conflicts:
-                    try:
-                        rel_path = str(Path(conflict_path).resolve().relative_to(root))
-                    except ValueError:
-                        rel_path = conflict_path
                     conflicts.append(
                         {
-                            "path": rel_path,
+                            "path": f"{rel}/{conflict_path}",
                             "kind": "skill_conflict",
                             "message": "existing skill file differs from nvim-pilot embedded copy",
                         }
                     )
+            pre_skill_plans[rel] = plan
             skill_creates[rel] = list(plan.creates)
             skill_info = {
                 "path": rel,
@@ -632,6 +744,9 @@ def run_init(
                 if plan.conflicts
                 else ("complete" if plan.complete else "pending_install"),
                 "missing_files": len(plan.creates),
+                "managed_files": len(plan.managed_files),
+                "listed_skills": len(pilot.listing.entries),
+                "optional_skills_missing": list(pilot.listing.optional_missing),
             }
             mcp_data["skills"][rel] = skill_info
 
@@ -659,7 +774,7 @@ def run_init(
         )
 
     if dry_run:
-        return Result(
+        dry_result = Result(
             data={
                 "dry_run": True,
                 "project_root": str(root),
@@ -689,6 +804,8 @@ def run_init(
             )
             + _next_step_hint(dry_run=True),
         )
+        _add_optional_skill_diagnostic(dry_result, pilot)
+        return dry_result
 
     # Validate syntax again from a temp tree of rendered files (already done at render time).
     tx = _Transaction(root)
@@ -697,16 +814,25 @@ def run_init(
             tx.write_new(safe_join(root, rel), content)
         for rel, content in config_updates:
             tx.write_replace(safe_join(root, rel), content)
-        if not no_mcp and mcp_adapter is not None:
+        if not no_mcp and pilot is not None:
             installed_counts: dict[str, int] = {}
+            post_skill_plans: dict[str, Any] = {}
             for rel in manifest.mcp_skill_dirs:
                 directory = safe_join(root, rel)
+                pre_plan = pre_skill_plans[rel]
                 existed = directory.is_dir()
                 before = mcp.snapshot_files(directory)
-                tx.record_skill_dir(directory, before, existed)
+                before_dirs = mcp.snapshot_dirs(directory)
+                tx.record_skill_dir(
+                    directory,
+                    before,
+                    existed,
+                    managed_files=pre_plan.managed_files,
+                    before_dirs=before_dirs,
+                )
                 try:
                     if skill_creates.get(rel):
-                        result = mcp_adapter.install_skills(directory)
+                        result = pilot.adapter.install_skills(directory)
                         if not result.ok:
                             combined = f"{result.stdout}\n{result.stderr}".lower()
                             if result.returncode == 1 and "conflict" in combined:
@@ -722,19 +848,35 @@ def run_init(
                             )
                 finally:
                     tx.finish_skill_dir(directory)
-                hashes = mcp.expected_skill_hashes(directory)
-                if not hashes:
-                    raise TemplateError(f"skills directory {rel} is empty after install")
-                installed_counts[rel] = len(hashes)
-            problems = mcp.verify_skill_dirs(root, manifest.mcp_skill_dirs)
+                post_plan = pilot.adapter.inspect_skills_dir(directory)
+                if not post_plan.valid:
+                    raise EnvironmentProblemError(
+                        f"skills directory {rel} could not be verified after install: "
+                        f"{post_plan.parse_error or post_plan.stderr.strip() or 'unknown error'}",
+                        code="skill_install_incomplete",
+                    )
+                post_skill_plans[rel] = post_plan
+                installed_counts[rel] = len(post_plan.managed_files)
+            problems = mcp.verify_skill_dirs(
+                root,
+                manifest.mcp_skill_dirs,
+                post_skill_plans,
+                pilot.listing.names,
+                expected_plans=pre_skill_plans,
+            )
             if problems:
-                raise TemplateError("skill verification failed: " + "; ".join(problems))
+                raise EnvironmentProblemError(
+                    "skill verification failed: " + "; ".join(problems),
+                    code="skill_install_incomplete",
+                    details={"problems": problems},
+                )
             mcp_data = _mcp_result_data(
                 enabled=True,
                 installed=True,
                 config_files=list(manifest.mcp_files),
                 skill_dirs=list(manifest.mcp_skill_dirs),
                 skill_counts=installed_counts,
+                pilot=pilot,
             )
         tx.commit()
     except Exception:
@@ -780,6 +922,7 @@ def run_init(
             "; ".join(migration_notes)
             or "existing engineering files differ from the current template and were preserved",
         )
+    _add_optional_skill_diagnostic(result, pilot)
     return result
 
 

@@ -134,8 +134,16 @@ def _verify_contract(
         assert (project / rule).is_file()
         assert rule in agents
         assert (project / rule).stat().st_size > 100
-    assert ".agents/rules/interactive-testing.md" in manifest.rules
-    assert ".agents/rules/interactive-testing.md" in agents
+    assert ".agents/rules/interactive-testing.md" not in manifest.rules
+    assert ".agents/rules/interactive-testing.md" not in agents
+    assert ".agents/rules/testing.md" in agents
+    assert ".agents/rules/debugging.md" in agents
+    for entry in manifest.files:
+        rendered_rel = entry.output.replace("{{ namespace }}", names.namespace)
+        owned = (project / rendered_rel).read_text(encoding="utf-8").lower()
+        assert "agent-tty" not in owned, rendered_rel
+        assert "agent_tty" not in owned, rendered_rel
+        assert "interactive-testing.md" not in owned, rendered_rel
     assert "tests/scenarios/" not in (project / "scripts" / "test.lua").read_text(encoding="utf-8")
     expected_scenario = {
         "tui": "tests/scenarios/panel.md",

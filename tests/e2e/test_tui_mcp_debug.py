@@ -611,7 +611,8 @@ def test_tui_mcp_sandbox_reproduce_fix_and_cleanup(tmp_path: Path) -> None:
         assert fixed_run_data["run"]["completed"] is True
         assert fixed_run_data["run"]["failed_index"] is None
         assert all(step["status"] == "ok" for step in fixed_run_data["run"]["steps"])
-        assert fixed_run_data["run"]["steps"][5]["result"] == {"actual": 0, "expected": 0}
+        step_result = fixed_run_data["run"]["steps"][5]["result"]
+        assert step_result["actual"] == 0 and step_result["expected"] == 0
 
         destroy_fixed = client.call_tool(
             "debug_sandbox",

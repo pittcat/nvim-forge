@@ -44,6 +44,6 @@ Exit codes from `scripts/test.lua`: `0` pass, `1` failure/empty, `2` bad args,
   Lux test dependency tree.
 - Failures must produce non-zero exit codes; never treat empty collections or
   skipped assertions as pass.
-- For Neovim consumer-side UI/input or rendering behavior, follow
-  `.agents/rules/interactive-testing.md`; pure Lua logic stays in mini.test and
-  the standalone spec.
+- For Neovim consumer-side UI/input or rendering behavior, reproduce in an
+  isolated development instance with real input and re-observe the current
+  screen; pure Lua logic stays in mini.test and the standalone spec.

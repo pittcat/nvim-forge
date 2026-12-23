@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import stat
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,13 +14,21 @@ from typing import Any
 import tomlkit
 
 from nvim_forge.adapters import NvimPilotAdapter, minimal_env
-from nvim_forge.adapters.nvim_pilot import EXPECTED_SKILLS, SkillEntry, required_skill_resources
+from nvim_forge.adapters.nvim_pilot import (
+    CORE_SKILLS,
+    KNOWN_SKILLS,
+    SKILL_PURPOSES,
+    SkillEntry,
+    SkillListingResult,
+    SkillsInstallPlan,
+)
 from nvim_forge.config import AppConfig
 from nvim_forge.errors import (
     EnvironmentProblemError,
+    PathSafetyError,
     ScaffoldConflictError,
-    TemplateError,
 )
+from nvim_forge.paths import safe_join
 
 CLAUDE_SERVER: dict[str, Any] = {
     "type": "stdio",
@@ -32,6 +41,29 @@ PENDING_CLIENT_CONFIRMATION = (
     "Client trust/approval is still required in Claude Code and Codex; "
     "static file checks cannot prove the MCP server is connected or tools callable."
 )
+
+
+@dataclass(frozen=True)
+class PilotPrecheck:
+    adapter: NvimPilotAdapter
+    listing: SkillListingResult
+
+    @property
+    def optional_missing(self) -> tuple[str, ...]:
+        return self.listing.optional_missing
+
+    def optional_missing_message(self) -> str | None:
+        missing = self.optional_missing
+        if not missing:
+            return None
+        details = "; ".join(
+            f"{name} ({SKILL_PURPOSES.get(name, 'known skill')})" for name in missing
+        )
+        return (
+            "optional nvim-pilot skill entry not provided: "
+            + details
+            + ". The related task entry is unavailable; native commands remain usable."
+        )
 
 
 @dataclass(frozen=True)
@@ -49,13 +81,14 @@ class ConfigPlan:
         }
 
 
-def precheck_nvim_pilot(config: AppConfig) -> NvimPilotAdapter:
-    """Verify nvim-pilot binary, version and skills subcommand before writing."""
+def precheck_nvim_pilot(config: AppConfig) -> PilotPrecheck:
+    """Verify nvim-pilot binary, version, skills command and core skills before writing."""
     adapter = NvimPilotAdapter(config.tools.nvim_pilot, env=minimal_env(config.env))
     hint = (
-        "Install a compatible nvim-pilot >= 0.8.0 so `nvim-pilot skills list` works, "
-        "then retry; or pass --no-mcp to skip MCP configs/skills and run "
-        "`nvim-forge init` later without --no-mcp to add them."
+        "Install a compatible nvim-pilot >= 0.8.0 that provides the core skills "
+        "(nvim-pilot, nvim-plugin-dev, nvim-debug), then retry; or pass --no-mcp "
+        "to skip MCP configs/skills and run `nvim-forge init` later without "
+        "--no-mcp to add them."
     )
     if not adapter.is_available():
         raise EnvironmentProblemError(
@@ -70,19 +103,32 @@ def precheck_nvim_pilot(config: AppConfig) -> NvimPilotAdapter:
             code="nvim_pilot_incompatible",
             hint=hint,
         )
-    supported, error = adapter.skills_supported()
-    if not supported:
+    listing = adapter.inspect_skills_list()
+    if not listing.command_available:
         raise EnvironmentProblemError(
-            f"nvim-pilot skills subcommand is unavailable: {error or 'unknown error'}",
+            f"nvim-pilot skills subcommand is unavailable: {listing.error or 'unknown error'}",
             code="nvim_pilot_skills_unavailable",
             hint=hint,
         )
-    return adapter
+    if not listing.ok:
+        raise EnvironmentProblemError(
+            f"nvim-pilot skills list could not be confirmed: {listing.error or 'unknown output'}",
+            code="nvim_pilot_skills_unconfirmed",
+            hint=hint,
+        )
+    if listing.core_missing:
+        raise EnvironmentProblemError(
+            "nvim-pilot is missing required core skills: " + ", ".join(listing.core_missing),
+            code="nvim_pilot_core_skills_missing",
+            hint=hint,
+            details={"missing_core_skills": list(listing.core_missing)},
+        )
+    return PilotPrecheck(adapter=adapter, listing=listing)
 
 
 def skills_entries(adapter: NvimPilotAdapter) -> list[SkillEntry]:
-    ok, entries, _error = adapter.skills_list()
-    return entries if ok else []
+    listing = adapter.inspect_skills_list()
+    return list(listing.entries) if listing.ok else []
 
 
 def _claude_server_matches(existing: Any) -> bool:
@@ -192,60 +238,164 @@ def plan_mcp_configs(root: Path) -> list[ConfigPlan]:
 
 
 def snapshot_files(directory: Path) -> set[str]:
-    if not directory.is_dir():
+    if not directory.is_dir() or directory.is_symlink():
         return set()
     return {
-        str(path.relative_to(directory))
+        path.relative_to(directory).as_posix()
         for path in directory.rglob("*")
         if path.is_file() or path.is_symlink()
     }
 
 
+def snapshot_dirs(directory: Path) -> set[str]:
+    if not directory.is_dir() or directory.is_symlink():
+        return set()
+    return {
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_dir() and not path.is_symlink()
+    }
+
+
 def skill_tree_hashes(directory: Path) -> dict[str, str]:
     hashes: dict[str, str] = {}
+    if not directory.is_dir() or directory.is_symlink():
+        return hashes
     for path in sorted(directory.rglob("*")):
-        if path.is_file():
-            rel = str(path.relative_to(directory))
+        if path.is_file() and not path.is_symlink():
+            rel = path.relative_to(directory).as_posix()
             hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return hashes
 
 
 def expected_skill_hashes(directory: Path) -> dict[str, str]:
-    """Hashes limited to nvim-pilot managed skills (ignores third-party skills)."""
+    """Compatibility helper: hashes of files under known nvim-pilot skill dirs."""
     hashes: dict[str, str] = {}
+    if not directory.is_dir() or directory.is_symlink():
+        return hashes
     for path in sorted(directory.rglob("*")):
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             continue
-        rel = str(path.relative_to(directory))
-        top = rel.split(os.sep, 1)[0]
-        if top in EXPECTED_SKILLS and os.sep in rel:
+        rel = path.relative_to(directory).as_posix()
+        top = rel.split("/", 1)[0]
+        if top in KNOWN_SKILLS and "/" in rel:
             hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return hashes
 
 
-def verify_skill_dirs(root: Path, dirs: list[str] | tuple[str, ...]) -> list[str]:
-    """Verify expected skills exist and all directories carry identical content."""
+def managed_skill_hashes(directory: Path, managed_files: Sequence[str]) -> dict[str, str]:
+    """Hash only preview-validated managed files under ``directory``."""
+    hashes: dict[str, str] = {}
+    for rel in managed_files:
+        try:
+            target = safe_join(directory, rel)
+        except PathSafetyError:
+            continue
+        try:
+            info = target.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or target.is_symlink():
+            continue
+        hashes[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
+    return hashes
+
+
+def _installed_skill_hashes(
+    directory: Path, managed_files: Sequence[str]
+) -> tuple[dict[str, str], list[str]]:
+    problems: list[str] = []
+    hashes: dict[str, str] = {}
+    if directory.is_symlink() or not directory.is_dir():
+        return {}, ["directory is missing or a symbolic link"]
+    for rel in managed_files:
+        try:
+            target = safe_join(directory, rel)
+        except PathSafetyError as exc:
+            problems.append(str(exc))
+            continue
+        try:
+            info = target.lstat()
+        except OSError:
+            problems.append(f"{rel}: missing managed file")
+            continue
+        if not stat.S_ISREG(info.st_mode) or target.is_symlink():
+            problems.append(f"{rel}: managed path is not a regular file")
+            continue
+        try:
+            hashes[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError as exc:
+            problems.append(f"{rel}: cannot read managed file ({exc})")
+    return hashes, problems
+
+
+def verify_skill_plan(
+    directory: Path, plan: SkillsInstallPlan, listed_names: Sequence[str]
+) -> list[str]:
+    """Check one directory against its post-install preview and listed entries."""
+    problems: list[str] = []
+    if not plan.valid:
+        problems.append(plan.parse_error or f"install preview failed (exit {plan.returncode})")
+        return problems
+    if not plan.complete:
+        if plan.creates:
+            problems.append(f"preview still reports {len(plan.creates)} file(s) to create")
+        if plan.replaces:
+            problems.append(f"preview still reports {len(plan.replaces)} file(s) to replace")
+        if plan.conflicts:
+            problems.append(f"preview reports {len(plan.conflicts)} conflict(s)")
+        if plan.returncode != 0:
+            problems.append(f"preview exited with {plan.returncode}")
+        if not problems:
+            problems.append("install preview is not complete")
+    installed_tops = {rel.split("/", 1)[0] for rel in plan.managed_files}
+    for name in listed_names:
+        if name not in installed_tops:
+            problems.append(f"listed skill {name!r} is not present in installed managed files")
+    for name in CORE_SKILLS:
+        if name not in installed_tops:
+            problems.append(f"core skill {name!r} is not present in installed managed files")
+    _, file_problems = _installed_skill_hashes(directory, plan.managed_files)
+    problems.extend(file_problems)
+    return problems
+
+
+def verify_skill_dirs(
+    root: Path,
+    dirs: Sequence[str],
+    plans: dict[str, SkillsInstallPlan],
+    listed_names: Sequence[str] = (),
+    expected_plans: dict[str, SkillsInstallPlan] | None = None,
+) -> list[str]:
+    """Verify post-install previews, managed files and matching copies."""
     problems: list[str] = []
     reference_hashes: dict[str, str] | None = None
     reference_dir: str | None = None
     for rel in dirs:
-        directory = root / rel
-        if not directory.is_dir():
-            problems.append(f"{rel}: directory missing")
+        try:
+            directory = safe_join(root, rel)
+        except PathSafetyError as exc:
+            problems.append(f"{rel}: {exc}")
             continue
-        for name in EXPECTED_SKILLS:
-            skill_dir = directory / name
-            skill_file = skill_dir / "SKILL.md"
-            if not skill_file.is_file():
-                problems.append(f"{rel}: missing {name}/SKILL.md")
-                continue
-            for resource in required_skill_resources(skill_dir):
-                resource_file = skill_dir / resource
-                if not resource_file.is_file() or resource_file.is_symlink():
-                    problems.append(f"{rel}: missing {name}/{resource}")
-        hashes = expected_skill_hashes(directory)
-        if not hashes:
-            problems.append(f"{rel}: no skill files installed")
+        plan = plans.get(rel)
+        if plan is None:
+            problems.append(f"{rel}: install preview missing")
+            continue
+        expected = expected_plans.get(rel) if expected_plans else None
+        if (
+            expected is not None
+            and expected.valid
+            and plan.valid
+            and set(expected.managed_files) != set(plan.managed_files)
+        ):
+            problems.append(f"{rel}: managed file list differs from the install preview")
+        dir_problems = verify_skill_plan(directory, plan, listed_names)
+        problems.extend(f"{rel}: {item}" for item in dir_problems)
+        if dir_problems:
+            continue
+        hashes, hash_problems = _installed_skill_hashes(directory, plan.managed_files)
+        problems.extend(f"{rel}: {item}" for item in hash_problems)
+        if hash_problems:
             continue
         if reference_hashes is None:
             reference_hashes = hashes
@@ -270,13 +420,35 @@ def install_project_skills(
     root: Path,
     dirs: list[str] | tuple[str, ...],
     *,
+    listing: SkillListingResult | None = None,
     verify: bool = True,
 ) -> dict[str, Any]:
-    """Install all nvim-pilot skills into each directory and verify contents."""
+    """Install all nvim-pilot skills into each directory and verify the result."""
+    listed_names = listing.names if listing is not None else ()
     results: dict[str, Any] = {}
+    pre_plans: dict[str, SkillsInstallPlan] = {}
+    post_plans: dict[str, SkillsInstallPlan] = {}
     for rel in dirs:
-        target = root / rel
-        result = adapter.install_skills(target)
+        directory = safe_join(root, rel)
+        pre_plan = adapter.inspect_skills_dir(directory)
+        if not pre_plan.valid:
+            detail = pre_plan.parse_error or pre_plan.stderr.strip() or "unknown error"
+            raise EnvironmentProblemError(
+                f"could not confirm nvim-pilot skill install plan for {rel}: {detail}",
+                code="skill_preview_failed",
+                details={"directory": rel, "detail": detail},
+            )
+        if pre_plan.conflicts:
+            raise ScaffoldConflictError(
+                f"nvim-pilot reported conflicting files under {rel}",
+                details={
+                    "conflicts": [
+                        {"path": f"{rel}/{item}", "kind": "skill_conflict"}
+                        for item in pre_plan.conflicts
+                    ]
+                },
+            )
+        result = adapter.install_skills(directory)
         if not result.ok:
             combined = f"{result.stdout}\n{result.stderr}".lower()
             if result.returncode == 1 and "conflict" in combined:
@@ -288,15 +460,49 @@ def install_project_skills(
                 f"failed to install nvim-pilot skills into {rel}: {result.summary()}",
                 code="skill_install_failed",
             )
+        post_plan = adapter.inspect_skills_dir(directory)
+        pre_plans[rel] = pre_plan
+        post_plans[rel] = post_plan
         results[rel] = {
             "status": "installed",
-            "files": len(expected_skill_hashes(target)),
+            "files": len(post_plan.managed_files),
+            "listed_skills": len(listed_names),
         }
     if verify:
-        problems = verify_skill_dirs(root, dirs)
+        problems = verify_skill_dirs(
+            root,
+            list(dirs),
+            post_plans,
+            listed_names,
+            expected_plans=pre_plans,
+        )
         if problems:
-            raise TemplateError(
+            raise EnvironmentProblemError(
                 "installed skills verification failed: " + "; ".join(problems),
+                code="skill_install_incomplete",
                 details={"problems": problems},
             )
     return results
+
+
+__all__ = [
+    "CLAUDE_SERVER",
+    "CODEX_ARGS",
+    "CODEX_COMMAND",
+    "PENDING_CLIENT_CONFIRMATION",
+    "ConfigPlan",
+    "PilotPrecheck",
+    "expected_skill_hashes",
+    "install_project_skills",
+    "managed_skill_hashes",
+    "plan_claude_config",
+    "plan_codex_config",
+    "plan_mcp_configs",
+    "precheck_nvim_pilot",
+    "skill_tree_hashes",
+    "skills_entries",
+    "snapshot_dirs",
+    "snapshot_files",
+    "verify_skill_dirs",
+    "verify_skill_plan",
+]
