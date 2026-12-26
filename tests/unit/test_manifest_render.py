@@ -243,6 +243,9 @@ def test_bundled_skill_plan_driven_non_interactive_contract() -> None:
         "nvim_pilot_*",
         "--no-mcp",
         "client trust",
+        'forge="$(command -v nvim-forge 2>/dev/null || true)"',
+        '"$target/../nvim-forge/.venv/bin/nvim-forge"',
+        "never search the filesystem",
     ):
         assert needle in compact, needle
     assert "differing engineering files, unparseable configs" not in compact

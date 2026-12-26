@@ -56,17 +56,34 @@ plan text and `--json` output; reserve questions for genuine contradictions.
    Codex is user-side client trust: note it in the final summary and continue
    running native tests; never pause setup waiting for MCP approval. Never
    run `nvim-forge dev` without `--headless` during setup.
-4. **Use the Forge installation's own CLI by absolute path.** After `cd` into
-   the generated project, `nvim-forge` may not be on PATH (the plugin is not a
-   Python project). If working from a local Forge checkout, use
-   `<forge-checkout>/.venv/bin/nvim-forge` and record
-   `git -C <forge-checkout> rev-parse HEAD` for the report.
+4. **Resolve the Forge CLI with bounded candidates only; never search the
+   filesystem.** After `cd` into the generated project, `nvim-forge` may not be
+   on PATH (the plugin is not a Python project). Do **not** run `find`,
+   `mdfind`, `locate` or recursive `ls` to hunt for Forge checkouts — resolve
+   `forge` in one shot from the fixed candidates below (milliseconds). If
+   none exist, report the checked candidate paths and the one-line install
+   (`uv tool install <forge-checkout>`) instead of scanning disks. When
+   `forge` is `<checkout>/.venv/bin/nvim-forge`, also record
+   `git -C <checkout> rev-parse HEAD` for the report.
 
-Command sequence (resolve `<forge>` first, e.g. `/path/to/nvim-forge/.venv/bin/nvim-forge`):
+Command sequence (replace `target` and `basic` from the plan, then run as-is):
 
 ```bash
-forge=/path/to/nvim-forge/.venv/bin/nvim-forge   # or an absolute path from `command -v nvim-forge`
-target=/absolute/path/to/target-repo
+target=/absolute/path/to/target-repo   # from plan / repo root; template below: basic
+
+# Bounded CLI resolution (no filesystem search; never modify PATH):
+forge="$(command -v nvim-forge 2>/dev/null || true)"
+if [ -z "$forge" ]; then
+  for candidate in \
+    "$HOME/.local/bin/nvim-forge" \
+    "$(uv tool dir 2>/dev/null)/nvim-forge/bin/nvim-forge" \
+    "$target/../nvim-forge/.venv/bin/nvim-forge" \
+    "$target/.venv/bin/nvim-forge"
+  do
+    if [ -x "$candidate" ]; then forge="$candidate"; break; fi
+  done
+fi
+[ -n "$forge" ] && [ -x "$forge" ] || { echo "nvim-forge CLI not found in bounded candidates" >&2; exit 1; }
 
 # Existing target directory (use `new` only if "$target" does not exist):
 "$forge" init --path "$target" --template basic --dry-run --json
