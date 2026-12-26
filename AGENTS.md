@@ -31,3 +31,12 @@ scaffolds Neovim plugin projects whose Lua dependencies are managed by Lux
   otherwise work on the current branch.
 - Run quality gates before each commit:
   `uv run ruff check . && uv run ruff format --check . && uv run ty check src tests && uv run pytest`.
+- After completing changes, update the installed CLI and global skills to the
+  latest build, overwriting old versions (the wheel bundles `skills/`):
+  1. `uv tool install --force --reinstall --from . nvim-forge`
+  2. `nvim-forge skill install --target-dir ~/.claude/skills` and
+     `nvim-forge skill install --target-dir ~/.agents/skills`. If installation
+     fails with `skill_conflict` or stale files remain, remove
+     `<target-dir>/nvim-forge` first and run `skill install` again.
+  3. Verify `nvim-forge --version` runs and the installed `SKILL.md` files match
+     `skills/nvim-forge/SKILL.md`.
