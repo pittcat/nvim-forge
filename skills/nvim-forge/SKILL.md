@@ -1,6 +1,6 @@
 ---
 name: nvim-forge
-description: Use the nvim-forge CLI to choose a Neovim plugin template, create a new plugin project, initialize an existing plugin safely, diagnose the local toolchain, run the generated project's native tests/workflows, and prepare local release artifacts. Use when the user asks to scaffold a Neovim plugin (basic, library, tui, agent or rpc), add missing engineering files/MCP config to an existing plugin, diagnose nvim/lx/nvim-pilot/tooling, or use the nvim-forge command. Do not use it to debug a live plugin in a working Neovim instance; inside a generated plugin project, read that project's AGENTS.md/CLAUDE.md and .agents/rules/ first and delegate plugin reproduction/debugging to the project-installed upstream nvim-plugin-dev skill.
+description: Use the nvim-forge CLI to choose a Neovim plugin template, create a new plugin project, initialize an existing plugin safely (including non-interactive plan-driven setup of a development plan into an existing repo), diagnose the local toolchain, run the generated project's native tests/workflows, and prepare local release artifacts. Use when the user asks to scaffold a Neovim plugin (basic, library, tui, agent or rpc), initialize a plugin from a development plan, add missing engineering files/MCP config to an existing plugin, diagnose nvim/lx/nvim-pilot/tooling, or use the nvim-forge command. Do not use it to debug a live plugin in a working Neovim instance; inside a generated plugin project, read that project's AGENTS.md/CLAUDE.md and .agents/rules/ first and delegate plugin reproduction/debugging to the project-installed upstream nvim-plugin-dev skill.
 ---
 
 # nvim-forge
@@ -28,9 +28,74 @@ included in generated projects, and `nvim-forge new` / `init` never install it.
 | Interactive testing (keys/focus/render/streaming) | Enter through the generated project's `AGENTS.md`, `.agents/rules/testing.md` and the applicable `tests/scenarios/*.md`; upstream nvim-pilot skills own any automation details |
 | Task routing to upstream nvim-pilot skills (names, purposes, core vs optional) | `references/mcp-integration.md` |
 
+## Plan-driven initialization (non-interactive)
+
+When the user gives you a development/design plan (or a repo containing one,
+such as `docs/plans/*.md`) and asks to set up or scaffold the project with
+nvim-forge, run the whole baseline setup **without asking the user to choose
+templates, flags, `new` vs `init`, or whether to run tests**. Decide from
+plan text and `--json` output; reserve questions for genuine contradictions.
+
+1. **Extract choices from the plan; never re-ask what it states.** Read the
+   plan and take: template ID (an explicit template statement or link, e.g.
+   `basic`), target directory (the existing repo root if a repo already
+   exists; otherwise `new <name>`), and Lua version (default `5.1`). If the
+   plan names a template, use it directly instead of listing template options.
+2. **Choose `new` vs `init` by target directory existence:**
+   - Target path does not exist → `new <name> --template <t> [--path <parent>]`.
+   - Target path already exists — including an empty Git repo holding only
+     `.git`, `docs/plans/*`, `README*` and no `.nvim-forge.json` →
+     `init --path <target-dir> --template <t>`. Always pass `--template`
+     explicitly to `init` when `.nvim-forge.json` is absent. `new` refuses
+     existing targets: never delete, move or empty an existing directory to
+     force `new` through, and never look for `--force` (`init` has none).
+3. **MCP defaults and non-blocking trust:** omit `--no-mcp` by default so MCP
+   configs and project skills are installed. Only retry with `--no-mcp` if
+   the plan asks for it or `init` fails with an `nvim_pilot_*` environment
+   error (report the fallback). Approving `.mcp.json` inside Claude Code /
+   Codex is user-side client trust: note it in the final summary and continue
+   running native tests; never pause setup waiting for MCP approval. Never
+   run `nvim-forge dev` without `--headless` during setup.
+4. **Use the Forge installation's own CLI by absolute path.** After `cd` into
+   the generated project, `nvim-forge` may not be on PATH (the plugin is not a
+   Python project). If working from a local Forge checkout, use
+   `<forge-checkout>/.venv/bin/nvim-forge` and record
+   `git -C <forge-checkout> rev-parse HEAD` for the report.
+
+Command sequence (resolve `<forge>` first, e.g. `/path/to/nvim-forge/.venv/bin/nvim-forge`):
+
+```bash
+forge=/path/to/nvim-forge/.venv/bin/nvim-forge   # or an absolute path from `command -v nvim-forge`
+target=/absolute/path/to/target-repo
+
+# Existing target directory (use `new` only if "$target" does not exist):
+"$forge" init --path "$target" --template basic --dry-run --json
+# Proceed only if exit code is 0, data.conflicts is [], data.names match the plan.
+
+"$forge" init --path "$target" --template basic --json
+
+cd "$target"
+"$forge" sync --lua-version 5.1 --json
+"$forge" test --suite smoke --json
+"$forge" test --suite all --json
+```
+
+Report in the final summary, with real exit codes: Forge commit and command
+path used, files created vs preserved, `migration_differences` (preserved
+user files such as an existing README or `docs/plans/*` are normal — never
+overwrite them or ask to overwrite them), `sync` result, smoke and mini.test
+(`all`) baseline results separately, and MCP configs/project skills written
+vs client trust still pending. Stop without further writes if dry-run `init`
+returns exit 2 / non-empty `data.conflicts` (list the conflicting paths),
+and report sync/test failures with their exit codes instead of editing
+template code to force green unless the user asked for fixes.
+
 ## Common workflow
 
 ### 1. Choose a template
+
+If the user's plan already specifies a template, skip option selection and
+use it (see Plan-driven initialization above).
 
 ```bash
 nvim-forge templates --json
@@ -73,17 +138,23 @@ skill or a project's rules.
 ### 3. Initialize an existing plugin
 
 Always preview first; `init` never overwrites existing files and has no
-`--force`. Existing differing implementation/config files are preserved;
-differing engineering files, unparseable configs or conflicting MCP server /
-skill entries stop with a conflict list and no writes. Older projects can
-conflict on `AGENTS.md`, `CLAUDE.md`, `.agents/rules/*.md` or
-`tests/scenarios/*.md`: always preview first, generate a temporary fresh
-project with the current Forge version and merge the differences manually.
-Never overwrite without review or claim an automatic upgrade path.
+`--force`. Existing differing implementation/config files and differing
+engineering files (`README`, `AGENTS.md`, rules, scripts, scenarios) are
+preserved (reported as `preserved` and `migration_differences`) while missing
+files are added. Unparseable configs, conflicting MCP server / skill entries
+or metadata conflicts stop with `conflicts` and no writes. Always pass
+`--template` explicitly when `.nvim-forge.json` does not exist yet. To merge
+large intentional differences cleanly, generate a temporary fresh project
+with the current Forge version for reference. Never overwrite without
+review or claim an automatic upgrade path.
 
 ```bash
-nvim-forge init --path ./existing.nvim --dry-run --json
-nvim-forge init --path ./existing.nvim
+nvim-forge init --path ./existing.nvim --template basic --dry-run --json
+nvim-forge init --path ./existing.nvim --template basic --json
+# init never downloads dependencies; for a full project setup also run:
+nvim-forge sync --lua-version 5.1 --json
+nvim-forge test --suite smoke --json
+nvim-forge test --suite all --json
 ```
 
 If the project was created with `--no-mcp`, run default `init` later to add

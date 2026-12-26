@@ -224,6 +224,30 @@ def test_bundled_skill_docs_cover_mcp_fallback_and_routing() -> None:
     assert {name for name, role in rows if role == "optional"} == set(OPTIONAL_SKILLS)
 
 
+def test_bundled_skill_plan_driven_non_interactive_contract() -> None:
+    skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
+    skill_md = (skill_root / "SKILL.md").read_text(encoding="utf-8")
+    compact = " ".join(skill_md.split())
+
+    assert "## Plan-driven initialization (non-interactive)" in skill_md
+    for needle in (
+        'init --path "$target" --template basic --dry-run --json',
+        'init --path "$target" --template basic --json',
+        "sync --lua-version 5.1 --json",
+        "test --suite smoke --json",
+        "test --suite all --json",
+        "without asking the user",
+        "never delete, move or empty an existing directory",
+        "data.conflicts",
+        "migration_differences",
+        "nvim_pilot_*",
+        "--no-mcp",
+        "client trust",
+    ):
+        assert needle in compact, needle
+    assert "differing engineering files, unparseable configs" not in compact
+
+
 def test_bundled_skill_release_docs_cover_delivery_conventions() -> None:
     skill_root = Path(__file__).resolve().parents[2] / "skills" / "nvim-forge"
     development = (skill_root / "references" / "development.md").read_text(encoding="utf-8")
