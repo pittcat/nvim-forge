@@ -12,7 +12,7 @@ and inside Neovim.
 ## Runtime environment and capabilities
 
 - **Neovim >= {{ min_nvim }}** with LuaJIT (Lua 5.1 ABI).
-- **Runtime Lua dependencies:** Pure Lua 5.1/LuaJIT; no runtime dependencies and no `vim` references in the library. `mini.nvim` is test-only.
+- **Runtime Lua dependencies:** Pure Lua 5.1/LuaJIT; no runtime dependencies by default and no `vim` references in the library. `mini.nvim` is test-only.
 - **What you can do:** Require the pure Lua module and call deterministic helpers such as `clamp(value, minimum, maximum)` and `normalize_text`; no plugin command or window is required.
 - **Distribution:** Copy `lua/` or install from a built rockspec; no plugin command exists.
 

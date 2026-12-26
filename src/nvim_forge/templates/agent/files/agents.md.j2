@@ -9,9 +9,11 @@ assume a client auto-discovers rules or that a global skill is installed.
 {{ project_name }} is a Neovim plugin generated from template `{{ template_id }}`
 implementing a local, replaceable-transport agent session with streaming
 events, explicit state machine, timeout/cancellation and a native streaming UI.
-It targets Neovim >= {{ min_nvim }} (LuaJIT), has no runtime Lua dependencies
+It targets Neovim >= {{ min_nvim }} (LuaJIT), starts without runtime Lua dependencies
 and requires no commercial Agent/account/network/API key: default transports
 are a deterministic in-process fixture and a local JSON-line mock CLI.
+
+{% include "shared/files/dependency_policy.md.j2" %}
 
 ## Module locations
 

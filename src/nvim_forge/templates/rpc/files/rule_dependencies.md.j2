@@ -1,5 +1,7 @@
 # Dependency rules — {{ project_name }}
 
+{% include "shared/files/dependency_policy.md.j2" %}
+
 - Runtime Lua dependencies: none by default. Only Neovim built-ins (`vim.uv`,
   `vim.json`) are used.
 - Lux (`lx`) manages dependencies and rockspec generation:

@@ -12,9 +12,9 @@ required** — the default transports are deterministic local fixtures/mock CLI.
 ## Runtime environment and capabilities
 
 - **Neovim >= {{ min_nvim }}** with LuaJIT (Lua 5.1 ABI).
-- **Runtime Lua dependencies:** No runtime Lua dependencies; no external Agent/API service is used by default.
+- **Runtime Lua dependencies:** The default transports need no third-party Lua libraries or external Agent/API service.
 - **What you can do:** Start deterministic local streaming sessions (`fixture` or `mock_agent_cli.lua`), open the streaming UI with `:{{ command_name }}`, inspect `status()`, cancel/close and clean up. No Agent account, API key or network is required.
-- **Distribution:** Git/pack and LuaRocks-style rockspec installation are supported (no runtime dependencies).
+- **Distribution:** Git/pack and LuaRocks-style rockspec installation are supported (no runtime dependencies by default).
 
 Consumers never need Python, uv, nvim-forge or `mini.test`. Code, config and
 starter verification are self-contained in the repository; Forge is only a
@@ -345,7 +345,7 @@ session when needed (lazy `require`).
 
 ## Dependencies and release
 
-No runtime Lua dependencies; consumers install via Git/pack or a built
+No runtime Lua dependencies by default; consumers install via Git/pack or a built
 rockspec (no Python/uv/Forge needed). Replace `OWNER` in the `lux.toml`
 `[source]` placeholder, commit and run `git tag v{{ version }}`, then run
 `lx generate-rockspec --lua-version 5.1 --version {{ version }}` and verify

@@ -6,14 +6,14 @@
 
 This project is self-contained: it can be developed, tested, debugged and
 consumed with native Neovim commands only. `nvim-forge` is a one-time
-generator, not a dependency. The plugin has **no runtime Lua dependencies**.
+generator, not a dependency. The plugin has **no runtime Lua dependencies by default**.
 
 ## Runtime environment and capabilities
 
 - **Neovim >= {{ min_nvim }}** with LuaJIT (Lua 5.1 ABI).
-- **Runtime Lua dependencies:** No runtime Lua dependencies; no network port or external service is used.
+- **Runtime Lua dependencies:** No runtime Lua dependencies by default; no network port or external service is used.
 - **What you can do:** Show client status with `:{{ command_name }}`, then create a local JSON-RPC 2.0 stdio client with `new_client`, send requests, cancel/timeout and shut down cleanly. It opens no TCP/UDP ports and is not an MCP implementation.
-- **Distribution:** Git/pack and LuaRocks-style rockspec installation are supported (no runtime dependencies).
+- **Distribution:** Git/pack and LuaRocks-style rockspec installation are supported (no runtime dependencies by default).
 
 Consumers never need Python, uv, nvim-forge or `mini.test`. Code, config and
 starter verification are self-contained in the repository; Forge is only a
@@ -382,7 +382,7 @@ package/modules/dependencies. Local consumption can be verified without Forge
 with `lx install-rockspec --lua-version 5.1 --tree <tree> <rockspec>` (using a
 reachable source URL or local `file://` archive) and loading modules from
 `lx path lua --tree <tree>`. Consumer installation is via Git/pack or a built
-rockspec (no runtime Lua dependencies); consumers need neither Python/uv nor
+rockspec (no runtime Lua dependencies by default); consumers need neither Python/uv nor
 nvim-forge.
 
 ## Help tags, build outputs and delivery

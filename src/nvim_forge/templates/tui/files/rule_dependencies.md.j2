@@ -1,5 +1,7 @@
 # Dependency rules — {{ project_name }}
 
+{% include "shared/files/dependency_policy.md.j2" %}
+
 ## Runtime dependency: morph.nvim (Git only)
 
 - `morph-nvim` is pinned in `lux.toml`:
@@ -29,7 +31,7 @@
 ## Lockfile and rockspec
 
 - Commit `lux.toml` and `lux.lock`; never commit `.lux/`.
-- `lux sync --lua-version 5.1` uses the Lua 5.1 profile (Neovim LuaJIT ABI).
+- `lx sync --lua-version 5.1` uses the Lua 5.1 profile (Neovim LuaJIT ABI).
 - `lx generate-rockspec` requires replacing the `OWNER` placeholder and tagging
   after committing; inspect `build.modules`/dependencies, but remember the
   runtime Git dependency prevents LuaRocks publishing.

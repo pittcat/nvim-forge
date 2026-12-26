@@ -310,6 +310,22 @@ SCENARIO_PATHS = {
 
 
 @pytest.mark.parametrize("template_id", TEMPLATE_IDS)
+def test_managed_lua_dependency_guidance(template_id: str) -> None:
+    rendered = render_project(load_template(template_id), normalize_names("My-Plugin.nvim"))
+    files = {item.path: item.content for item in rendered.files}
+    for path in ("AGENTS.md", "CLAUDE.md", "README.md", ".agents/rules/dependencies.md"):
+        guide = " ".join(files[path].split())
+        assert "Prefer a maintained Lua" in guide
+        assert "Prefer rocks available on LuaRocks" in guide
+        assert "Use Lux (`lx`)" in guide
+        assert "`[dependencies]`" in guide and "`[test_dependencies]`" in guide
+        assert "`lua/my_plugin/`" in guide
+        assert "Do not copy third-party source" in guide
+        assert "For Git/pack installs" in guide
+        assert ("For LuaRocks distribution" in guide) == (template_id != "tui")
+
+
+@pytest.mark.parametrize("template_id", TEMPLATE_IDS)
 def test_template_rules_and_scenarios_have_no_dangling_references(template_id: str) -> None:
     manifest = load_template(template_id)
     declared_rules = {

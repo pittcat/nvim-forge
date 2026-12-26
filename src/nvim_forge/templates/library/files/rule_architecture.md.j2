@@ -7,7 +7,7 @@
 - No `plugin/` entry exists: requiring the module has no side effects beyond
   returning the API table.
 - `scripts/` and `tests/` are development tooling and are not loaded by
-  consumers; keep runtime code in `lua/`.
+  consumers. Keep this library’s own runtime modules in `lua/{{ namespace }}/`.
 
 ## API design
 

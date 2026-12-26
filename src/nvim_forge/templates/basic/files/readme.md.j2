@@ -12,7 +12,7 @@ Python, uv or nvim-forge.
 ## Runtime environment and capabilities
 
 - **Neovim >= {{ min_nvim }}** with LuaJIT (Lua 5.1 ABI).
-- **Runtime Lua dependencies:** No runtime Lua dependencies. `mini.nvim` is a test-only dependency (never shipped to consumers).
+- **Runtime Lua dependencies:** No runtime Lua dependencies by default. `mini.nvim` is a test-only dependency (never shipped to consumers).
 - **What you can do:** Configure `setup`, run `:{{ command_name }}` to show status via `vim.notify`, inspect `require("{{ namespace }}").status()`, and run `:checkhealth {{ namespace }}`.
 - **Distribution:** Git/pack and LuaRocks-style rockspec installation are supported.
 

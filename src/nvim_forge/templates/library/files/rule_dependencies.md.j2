@@ -1,6 +1,8 @@
 # Dependency rules — {{ project_name }}
 
-Lux (`lx`) manages development/test dependencies and rockspec generation. The
+{% include "shared/files/dependency_policy.md.j2" %}
+
+Lux (`lx`) manages runtime and test dependencies and rockspec generation. The
 runtime library has no external Lua dependencies unless added explicitly.
 
 ## Manifest, lockfile and test dependencies
